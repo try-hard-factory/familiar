@@ -49,6 +49,7 @@ list(APPEND FamiliarTestsSrc
     ${CMAKE_CURRENT_LIST_DIR}/io/scene_export_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/io/import_session_settings_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/io/fml_deferred_encode_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/io/model_canvas_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/io/import_lossless_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/io/pureref_import_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/io/repaired_project_backup_test.cpp
