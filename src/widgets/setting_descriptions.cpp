@@ -92,6 +92,21 @@ const QMap<QString, QString>& settings_table()
              "How images are arranged when inserted in batch."
              "<br/><br/><b>Optimal</b> packs images to minimize wasted "
              "space; the others sort <b>by filename</b> along one axis.")},
+        {QStringLiteral("Items/image_storage_format"),
+         QStringLiteral(
+             "How pictures are written into the <b>.fml</b> file."
+             "<br/><br/><b>Best</b> decides per picture: PNG when it has "
+             "transparency or is small, JPEG otherwise. A large PNG or a "
+             "WebP therefore becomes JPEG, which loses quality the "
+             "picture cannot get back."
+             "<br/><br/><b>Keep original file</b> stores an imported "
+             "file's own bytes unchanged, in whatever format it arrived "
+             "in. Nothing is ever re-compressed, and the project grows to "
+             "the size of the files you put in it."
+             "<br/><br/><b>PNG</b> and <b>JPEG</b> force one format for "
+             "everything."
+             "<br/><br/>This applies when a picture is written, so it "
+             "changes a project only from its next save onward.")},
     };
     return table;
 }

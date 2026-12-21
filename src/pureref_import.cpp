@@ -235,13 +235,29 @@ void append_item(const SourceItem& sourceItem,
         reader.setAutoTransform(true);
         const bool exifTransformed = reader.transformation()
                                      != QImageIOHandler::TransformationNone;
+        // Read before read(), which consumes the device: once the bytes
+        // are gone format() has nothing left to sniff.
+        //
+        // Taken from the bytes rather than from PureRef's own
+        // `images.format` column, because that column spells one format
+        // more than one way - both "JPG" and "JPEG" occur in a single
+        // real project - and the format stored alongside the bytes has
+        // to be the one Qt itself reports, or adopt_import_source()
+        // sees a mismatch and re-compresses a picture that needed no
+        // re-compressing.
+        QString format = QString::fromLatin1(reader.format()).toLower();
+        if (format == QLatin1String("jpeg")) {
+            format = QStringLiteral("jpg");
+        }
+        if (format.isEmpty()) {
+            format = sourceItem.imageFormat.toLower();
+        }
         const QImage image = reader.read();
         if (image.isNull()) {
             result.warnings << QObject::tr("Skipped image %1: unsupported or damaged image data.")
                                    .arg(sourceItem.name);
             return;
         }
-        const QString format = sourceItem.imageFormat.toLower();
         const bool animated = format == QLatin1String("gif");
         item.insert(QStringLiteral("type"), animated ? QStringLiteral("gif")
                                                     : QStringLiteral("pixmap"));

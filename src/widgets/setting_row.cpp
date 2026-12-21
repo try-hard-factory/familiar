@@ -601,3 +601,19 @@ ArrangeDefaultRow::ArrangeDefaultRow(QWidget* parent)
                       },
                       parent)
 {}
+
+ImageStorageFormatRow::ImageStorageFormatRow(QWidget* parent)
+    : ComboSettingRow(QStringLiteral("Image Storage Format"),
+                      QStringLiteral("Items/image_storage_format"),
+                      {
+                          {.value = QStringLiteral("best"),
+                           .label = QStringLiteral("Best (per picture)")},
+                          {.value = QStringLiteral("original"),
+                           .label = QStringLiteral("Keep original file")},
+                          {.value = QStringLiteral("png"),
+                           .label = QStringLiteral("PNG")},
+                          {.value = QStringLiteral("jpg"),
+                           .label = QStringLiteral("JPEG")},
+                      },
+                      parent)
+{}

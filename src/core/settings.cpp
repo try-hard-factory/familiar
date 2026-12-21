@@ -244,7 +244,8 @@ const QMap<QString, FieldConfig>& FamSettings::fields()
                      const QString s = v.toString();
                      return s == QLatin1String("png")
                             || s == QLatin1String("jpg")
-                            || s == QLatin1String("best");
+                            || s == QLatin1String("best")
+                            || s == QLatin1String("original");
                  },
              /*postSaveCallback*/
              .postSaveCallback = []([[maybe_unused]] const QVariant& v) {},
