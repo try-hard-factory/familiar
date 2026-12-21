@@ -18,6 +18,7 @@ class AutosaveIntervalRow;
 class ArrangeGapRow;
 class MaximumImageSizeRow;
 class ArrangeDefaultRow;
+class ImageStorageFormatRow;
 class KeyboardShortcutsPage;
 class QPushButton;
 
@@ -75,6 +76,7 @@ private:
     ArrangeGapRow* arrangeGap_ = nullptr;
     MaximumImageSizeRow* allocationLimit_ = nullptr;
     ArrangeDefaultRow* arrangeDefault_ = nullptr;
+    ImageStorageFormatRow* imageStorageFormat_ = nullptr;
 
     QWidget* colorsPage_ = nullptr;
     ColorsWidget* colors_ = nullptr;

@@ -488,6 +488,14 @@ public:
     {
         QString formt = SettingsHandler::image_storage_format();
 
+        // "original" decides only whether an IMPORTED file's own bytes
+        // are kept verbatim (adopt_import_source()). An item that has no
+        // such bytes - pasted, screenshotted, cropped, grayscaled - still
+        // has to be encoded as something, and "best" is that rule.
+        if (formt == QLatin1String("original")) {
+            formt = QStringLiteral("best");
+        }
+
         if (formt == QLatin1String("best")) {
             if (img.hasAlphaChannel()
                 || (img.height() < item_consts::ksmallImageSide
@@ -631,9 +639,27 @@ public:
     // "best" stores a photo as JPEG on purpose - and preferring the
     // source over it would quietly put a 50 MB PNG in the archive of
     // someone who chose otherwise.
+    //
+    // Unless that someone asked for exactly this: "original" keeps the
+    // file's own bytes whatever they are. The size decision is then the
+    // user's, and in exchange nothing is ever re-compressed. It is the
+    // only setting under which a format this app cannot pick at all -
+    // WebP, say - survives a save, and the only one under which
+    // importing a PureRef project that is mostly PNG does not silently
+    // turn it into JPEG.
     void adopt_import_source(const QByteArray& bytes, const QString& format)
     {
         if (bytes.isEmpty() || format.isEmpty()) {
+            return;
+        }
+        // Lossless by construction: every caller withholds these bytes
+        // as soon as they stop describing the pixels in pixmap() (EXIF
+        // rotation, a downscale, a RAW decode), so there is nothing to
+        // compare here - they ARE this picture, in the format it
+        // arrived in.
+        if (SettingsHandler::image_storage_format()
+            == QLatin1String("original")) {
+            set_encoded_source(bytes, format);
             return;
         }
         // pixmap().toImage() is the same (refcounted, non-converting)

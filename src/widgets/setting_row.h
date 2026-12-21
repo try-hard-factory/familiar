@@ -299,10 +299,14 @@ public:
 
 // ─── Concrete Images & Items-page rows ──────────────────────────────────────
 // Replaces settings_dialog.h's SettingsGroupBase-derived
-// ArrangeGapWidget/AllocationLimitWidget/ArrangeDefaultWidget (and drops
-// ImageStorageFormatWidget outright - UI removed, the underlying
-// Items/image_storage_format setting/facade/get_imgformat() usage is
-// untouched) - same flat-row shape as the Performance page above.
+// ArrangeGapWidget/AllocationLimitWidget/ArrangeDefaultWidget - same
+// flat-row shape as the Performance page above.
+//
+// ImageStorageFormatWidget was dropped here once and is back as
+// ImageStorageFormatRow, because the setting gained a value worth
+// choosing: "original" is what keeps an imported file's own bytes
+// instead of re-compressing them, and a hidden key nobody can reach
+// from the window is a choice only its author knows about.
 
 class ArrangeGapRow : public IntegerSettingRow
 {
@@ -320,4 +324,10 @@ class ArrangeDefaultRow : public ComboSettingRow
 {
 public:
     explicit ArrangeDefaultRow(QWidget* parent = nullptr);
+};
+
+class ImageStorageFormatRow : public ComboSettingRow
+{
+public:
+    explicit ImageStorageFormatRow(QWidget* parent = nullptr);
 };

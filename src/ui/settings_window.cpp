@@ -176,6 +176,7 @@ SettingsWindow::SettingsWindow(MainWindow* wm, QWidget* parent)
     , arrangeGap_(new ArrangeGapRow)
     , allocationLimit_(new MaximumImageSizeRow)
     , arrangeDefault_(new ArrangeDefaultRow)
+    , imageStorageFormat_(new ImageStorageFormatRow)
     , colorsPage_(new QWidget)
     , colors_(new ColorsWidget(this))
     , keyboardShortcutsPage_(new KeyboardShortcutsPage)
@@ -538,9 +539,9 @@ SettingsWindow::SettingsWindow(MainWindow* wm, QWidget* parent)
     addCategory(tr("Performance"), miscPage_);
 
     // Images & Items - flat column of rows, same shape as Performance
-    // above (Items/image_storage_format's own UI dropped here;
-    // the setting/facade/get_imgformat() usage elsewhere is untouched).
+    // above.
     auto* imagesLayout = new QVBoxLayout(imagesPage_);
+    imagesLayout->addWidget(imageStorageFormat_);
     imagesLayout->addWidget(allocationLimit_);
     imagesLayout->addWidget(arrangeGap_);
     imagesLayout->addWidget(arrangeDefault_);
