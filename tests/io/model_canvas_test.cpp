@@ -28,6 +28,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QUndoStack>
+#include <array>
 #include <cstring>
 
 namespace {
@@ -199,12 +200,12 @@ TEST(ModelCanvasTest, PreviewKeepsTextureUpright)
                      1.0f, 1.0f, 0.0f, 1.0f}) {
         mesh << uv;
     }
-    for (quint16 index : {0, 1, 2, 0, 2, 3}) {
+    for (quint16 index : std::array<quint16, 6>{0, 1, 2, 0, 2, 3}) {
         mesh << index;
     }
     ASSERT_EQ(binary.size(), 92);
     binary.append(png);
-    const int bufferSize = binary.size();
+    const qsizetype bufferSize = binary.size();
     while (binary.size() % 4) {
         binary.append('\0');
     }
@@ -291,7 +292,7 @@ TEST(ModelCanvasTest, GltfImportBundlesExternalFilesForProjectSave)
                              0.0f, 1.0f, 0.0f}) {
         mesh << coordinate;
     }
-    for (quint16 index : {0, 1, 2}) {
+    for (quint16 index : std::array<quint16, 3>{0, 1, 2}) {
         mesh << index;
     }
     ASSERT_EQ(geometry.size(), 42);
@@ -601,7 +602,7 @@ QByteArray triangle_glb(const QByteArray& hierarchy)
          {-1.0f, -1.0f, 0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 0.0f}) {
         binary << value;
     }
-    for (quint16 index : {0, 1, 2}) {
+    for (quint16 index : std::array<quint16, 3>{0, 1, 2}) {
         binary << index;
     }
     EXPECT_EQ(geometry.size(), 42);

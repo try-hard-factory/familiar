@@ -303,7 +303,9 @@ bool parse_ref(const QString& text, int positions, int uvs, int normals,
 
 QJsonArray vector_json(const QVector3D& point)
 {
-    return QJsonArray{point.x(), point.y(), point.z()};
+    return QJsonArray{static_cast<double>(point.x()),
+                      static_cast<double>(point.y()),
+                      static_cast<double>(point.z())};
 }
 
 void append_view(QJsonArray& views, qsizetype offset, qsizetype length,
@@ -700,9 +702,9 @@ GltfImportResult import_obj(const QString& filename)
     };
     for (int i = 0; i < materials.size(); ++i) {
         const Material& material = materials[i];
-        QJsonObject pbr{{QStringLiteral("baseColorFactor"),
-                         QJsonArray{material.color.x(), material.color.y(),
-                                    material.color.z(), material.opacity}},
+        QJsonArray baseColor = vector_json(material.color);
+        baseColor.append(static_cast<double>(material.opacity));
+        QJsonObject pbr{{QStringLiteral("baseColorFactor"), baseColor},
                         {QStringLiteral("metallicFactor"),
                          material.metallicPath.isEmpty() ? 0 : 1},
                         {QStringLiteral("roughnessFactor"), 1}};
