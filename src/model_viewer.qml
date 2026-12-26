@@ -15,9 +15,11 @@ Item {
     property real yaw: 25
     property real pitch: -15
     property real distance: 450
+    // RuntimeLoader reports success before its first render supplies
+    // the bounds used to center and scale the model.
     property bool loaded: preparedSource.toString().length > 0
                           ? preparedLoader.status === Loader3D.Ready
-                          : loader.status === RuntimeLoader.Success
+                          : loader.status === RuntimeLoader.Success && loader.extent > 0
     property string error: errorMessage.length > 0 ? errorMessage
                            : preparedSource.toString().length > 0
                            ? (preparedLoader.status === Loader3D.Error ? "Could not load prepared model" : "")

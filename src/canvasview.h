@@ -114,6 +114,7 @@ public:
     void fit_rect(const QRectF& rect, QGraphicsItem* toggleItem = nullptr);
 
     void cancel_active_modes();
+    void end_model_edit();
     void cancel_sample_color_mode();
 
     void cleanup_workplace();
@@ -357,7 +358,6 @@ private:
     void update_model_toolbar_pos();
     void start_model_edit(ModelItem* model);
     void prepare_model(ModelItem* model);
-    void end_model_edit();
     void update_model_viewer_pos();
     ModelItem* insert_model_file(const QString& filename,
                                  const QPointF& scenePos);

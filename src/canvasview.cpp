@@ -1171,19 +1171,22 @@ void CanvasView::end_model_edit()
     const bool stillOnScene = scene_->items().contains(model);
     QObject* root = modelViewer_->rootObject();
     if (stillOnScene && root && root->property("loaded").toBool()) {
-        root->setProperty("showHint", false);
-        const QImage frame = modelViewer_->grabFramebuffer();
-        root->setProperty("showHint", true);
-        const QImage before = model->pixmap().toImage();
-        const QImage after = frame.isNull()
-                                 ? before
-                                 : frame.scaled(400, 400, Qt::IgnoreAspectRatio,
-                                                Qt::SmoothTransformation);
         const qreal yaw = root->property("yaw").toReal();
         const qreal pitch = root->property("pitch").toReal();
         const qreal distance = root->property("distance").toReal();
-        if (before != after || model->yaw() != yaw
-            || model->pitch() != pitch || model->distance() != distance) {
+        // A different widget size can change the captured pixels even if
+        // the user only unlocked the viewer. Only camera edits dirty the board.
+        if (model->yaw() != yaw || model->pitch() != pitch
+            || model->distance() != distance) {
+            root->setProperty("previewVisible", false);
+            root->setProperty("showHint", false);
+            const QImage frame = modelViewer_->grabFramebuffer();
+            root->setProperty("showHint", true);
+            const QImage before = model->pixmap().toImage();
+            const QImage after = frame.isNull()
+                                     ? before
+                                     : frame.scaled(400, 400, Qt::IgnoreAspectRatio,
+                                                    Qt::SmoothTransformation);
             undoStack_->push(new ModelViewCommand(model, before, after,
                                                    model->yaw(), model->pitch(),
                                                    model->distance(), yaw,

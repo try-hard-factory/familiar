@@ -57,6 +57,9 @@ int render_model_thumbnail_file(const QString& glbPath,
     root->setProperty("preparedExtent", bounds.extent);
     if (preparedSource.isEmpty()) {
         root->setProperty("modelSource", QUrl::fromLocalFile(glbPath));
+        // An offscreen widget may not receive a paint event. Render once
+        // to let RuntimeLoader publish bounds before capturing the image.
+        thumbnail.grabFramebuffer();
     } else {
         root->setProperty("preparedSource", preparedSource);
     }
@@ -81,10 +84,12 @@ int render_model_thumbnail_file(const QString& glbPath,
     if (image.isNull() || image.size() != QSize(400, 400)) {
         return 1;
     }
+    // The graphics backend can round the clear color during readback.
+    const QColor background = image.pixelColor(0, 0);
     int modelPixels = 0;
     for (int y = 0; y < image.height(); y += 4) {
         for (int x = 0; x < image.width(); x += 4) {
-            modelPixels += image.pixelColor(x, y) != QColor(QStringLiteral("#28313d"));
+            modelPixels += image.pixelColor(x, y) != background;
         }
     }
     if (modelPixels < 20 || !image.save(imagePath, "PNG")) {

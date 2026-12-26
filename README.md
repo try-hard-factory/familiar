@@ -103,7 +103,10 @@ and [Discord](https://discord.gg/3672sNT5qA).
 
 ## Building
 
-Requires Qt6 (Widgets + Network) and CMake. Build via `./build.sh`, not
+Requires CMake and Qt 6 with Widgets, Network, SQL, Test, Quick Widgets
+and Quick 3D. Include Qt Shader Tools, Qt Quick Timeline and the Assimp
+asset importer for the [3D canvas](docs/3d_canvas_prototype.md).
+Build via `./build.sh`, not
 a manual `cmake`/`make` invocation — it also links `./compile_commands.json`
 to whichever mode you last built, for clangd/ccls.
 

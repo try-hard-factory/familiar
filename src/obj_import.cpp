@@ -1,4 +1,5 @@
 #include "obj_import.h"
+#include "model_asset_path.h"
 
 #include <QBuffer>
 #include <QDataStream>
@@ -81,14 +82,7 @@ QString asset_path(const QDir& root, const QDir& relativeTo,
     if (QFileInfo(relative).isAbsolute()) {
         return {};
     }
-    const QString path = QFileInfo(relativeTo.absoluteFilePath(relative))
-                             .canonicalFilePath();
-    const QString rootPath = QFileInfo(root.absolutePath()).canonicalFilePath();
-    if (path.isEmpty() || rootPath.isEmpty()
-        || !path.startsWith(rootPath + QDir::separator())) {
-        return {};
-    }
-    return path;
+    return model_asset_path(root.absolutePath(), relativeTo.absoluteFilePath(relative));
 }
 
 qsizetype command_end(const QString& line)
@@ -162,10 +156,8 @@ void discover_textures(const QDir& modelDir, QVector<Material>& materials,
         QDirIterator files(folder, QDir::Files, QDirIterator::Subdirectories);
         int scanned = 0;
         while (files.hasNext() && scanned++ < 2000) {
-            const QString path = QFileInfo(files.next()).canonicalFilePath();
-            const QString canonicalFolder = QFileInfo(folder).canonicalFilePath();
-            if (path.isEmpty() || canonicalFolder.isEmpty()
-                || !path.startsWith(canonicalFolder + QDir::separator())) {
+            const QString path = model_asset_path(folder, files.next());
+            if (path.isEmpty()) {
                 continue;
             }
             if (visited.contains(path)) {

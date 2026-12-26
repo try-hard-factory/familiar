@@ -5,6 +5,8 @@ set -euo pipefail
 QMAKE="${QMAKE:-$(command -v qmake6 || command -v qmake)}"
 export QMAKE
 plugins="$("$QMAKE" -query QT_INSTALL_PLUGINS)"
+QML_SOURCES_PATHS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../src" && pwd)"
+export QML_SOURCES_PATHS
 
 # PureRef only uses SQLite. The Qt plugin scans every installed SQL driver
 # and fails if an unrelated client library (e.g. libmimerapi.so) is missing.
@@ -19,6 +21,7 @@ done
 export LINUXDEPLOY_EXCLUDED_LIBRARIES="$excluded"
 
 install -Dm755 "$plugins/sqldrivers/libqsqlite.so" AppDir/usr/plugins/sqldrivers/libqsqlite.so
+install -Dm755 "$plugins/assetimporters/libassimp.so" AppDir/usr/plugins/assetimporters/libassimp.so
 
 # FUSE mounting is unreliable in CI and Docker.
 export APPIMAGE_EXTRACT_AND_RUN=1

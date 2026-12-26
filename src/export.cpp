@@ -239,7 +239,7 @@ void SceneToSVGExporter::prepare()
             node.isText = true;
             node.style = text_styles(textItem);
             node.text = textItem->toPlainText();
-        } else if (type == "pixmap") {
+        } else if (type == "pixmap" || type == "model") {
             auto* pixmapItem = dynamic_cast<PixmapItem*>(gitem);
             node.width = pixmapItem->width() * pixmapItem->scale();
             node.height = pixmapItem->height() * pixmapItem->scale();

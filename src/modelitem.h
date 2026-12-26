@@ -64,6 +64,8 @@ public:
     void undo() override;
 
 private:
+    void apply_view(qreal yaw, qreal pitch, qreal distance, const QImage& preview);
+
     ModelItem* model_;
     QImage before_;
     QImage after_;

@@ -542,9 +542,11 @@ bool MainWindow::check_save()
     std::map<int, QString> items;
     const int count = tabpane_->count();
     for (int i = 0; i < count; i++) {
-        if (tabpane_->widget_at(i)->is_modified()) {
+        auto* canvas = tabpane_->widget_at(i);
+        canvas->end_model_edit();
+        if (canvas->is_modified()) {
             found = true;
-            items.emplace(i, tabpane_->widget_at(i)->path());
+            items.emplace(i, canvas->path());
         }
     }
 

@@ -54,6 +54,7 @@ set(PROJECT_SOURCES
         model_preview.h
         model_thumbnail.cpp
         model_thumbnail.h
+        model_asset_path.h
         gltf_import.cpp
         gltf_import.h
         obj_import.cpp
@@ -427,6 +428,7 @@ if (APPLE)
     if (MACDEPLOYQT_EXECUTABLE)
         add_custom_command(TARGET familiar POST_BUILD
             COMMAND ${MACDEPLOYQT_EXECUTABLE} "$<TARGET_BUNDLE_DIR:familiar>"
+                    "-qmldir=${CMAKE_CURRENT_SOURCE_DIR}"
             COMMENT "Deploying Qt frameworks into app bundle with macdeployqt"
         )
     else ()
@@ -483,7 +485,8 @@ if (WIN32)
                 COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/windeployqt_stuff
                 COMMAND
                 $ENV{QTDIR}/bin/windeployqt.exe ${BINARIES_TYPE} --no-translations --compiler-runtime --no-system-d3d-compiler
-                --no-quick-import --dir ${CMAKE_BINARY_DIR}/windeployqt_stuff $<TARGET_FILE:familiar>
+                --qmldir "${CMAKE_CURRENT_SOURCE_DIR}" --add-plugin-types assetimporters
+                --dir ${CMAKE_BINARY_DIR}/windeployqt_stuff $<TARGET_FILE:familiar>
                 # copy translations manually QM_FILES
                 #COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/windeployqt_stuff/translations
                 #COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_BINARY_DIR}/src/translations

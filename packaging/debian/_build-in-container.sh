@@ -18,7 +18,9 @@ echo "Building familiar ${VERSION} .deb (AppImage-in-deb) in $(cat /etc/os-relea
 
 apt-get -y -qq update
 apt-get -y --no-install-recommends install \
-  build-essential cmake qt6-base-dev libqt6sql6-sqlite python3 fuse libfuse2 file wget git ca-certificates
+  build-essential cmake qt6-base-dev qt6-declarative-dev qt6-quick3d-dev \
+  qt6-shadertools-dev libqt6sql6-sqlite qml6-module-qtquick qml6-module-qtqml-workerscript \
+  python3 fuse libfuse2 file wget git ca-certificates
 
 # Same reason Linux-pack.yml's deb-pack/rpm-pack jobs need this - /work
 # is bind-mounted from the host, owned by the host user's UID, not

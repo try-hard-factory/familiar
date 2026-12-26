@@ -124,16 +124,23 @@ ModelViewCommand::ModelViewCommand(ModelItem* model,
     , newDistance_(newDistance)
 {}
 
+void ModelViewCommand::apply_view(qreal yaw, qreal pitch, qreal distance,
+                                  const QImage& preview)
+{
+    model_->set_view(yaw, pitch, distance);
+    model_->setPixmap(QPixmap::fromImage(preview));
+    model_->set_crop(crop_);
+    if (model_->grayscale()) {
+        model_->set_grayscale(true);
+    }
+}
+
 void ModelViewCommand::redo()
 {
-    model_->set_view(newYaw_, newPitch_, newDistance_);
-    model_->setPixmap(QPixmap::fromImage(after_));
-    model_->set_crop(crop_);
+    apply_view(newYaw_, newPitch_, newDistance_, after_);
 }
 
 void ModelViewCommand::undo()
 {
-    model_->set_view(oldYaw_, oldPitch_, oldDistance_);
-    model_->setPixmap(QPixmap::fromImage(before_));
-    model_->set_crop(crop_);
+    apply_view(oldYaw_, oldPitch_, oldDistance_, before_);
 }

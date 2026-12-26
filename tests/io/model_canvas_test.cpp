@@ -4,10 +4,12 @@
 #include "gltf_import.h"
 #include "obj_import.h"
 #include "mainwindow.h"
+#include "model_asset_path.h"
 #include "modelitem.h"
 #include "model_preview.h"
 #include "ui/model_toolbar.h"
 #include "widgets/dialogs.h"
+#include "widgets/save_all_dialog.h"
 
 #include <gtest/gtest.h>
 #include <QDataStream>
@@ -131,6 +133,40 @@ TEST(ModelCanvasTest, DuplicateKeepsTheModelEditable)
     EXPECT_EQ(duplicate->yaw(), model.yaw());
     EXPECT_EQ(duplicate->pitch(), model.pitch());
     EXPECT_EQ(duplicate->distance(), model.distance());
+}
+
+TEST(ModelCanvasTest, ViewUndoRedoRefreshesGrayscalePreview)
+{
+    QImage before(400, 400, QImage::Format_RGB32);
+    before.fill(Qt::black);
+    QImage after(before.size(), before.format());
+    after.fill(Qt::white);
+    ModelItem model(before, {});
+    model.set_grayscale(true);
+    ModelViewCommand command(&model, before, after, 25, -15, 450, 50, -15, 450);
+    command.redo();
+    EXPECT_EQ(model.export_source(true).image.pixelColor(200, 200), QColor(Qt::white));
+    command.undo();
+    EXPECT_EQ(model.export_source(true).image.pixelColor(200, 200), QColor(Qt::black));
+    EXPECT_TRUE(model.grayscale());
+}
+
+TEST(ModelCanvasTest, AssetPathsStayInsideCanonicalFolder)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QDir root(dir.path());
+    ASSERT_TRUE(root.mkpath(QStringLiteral("model/textures")));
+    ASSERT_TRUE(root.mkpath(QStringLiteral("model-other")));
+    const QString folder = root.filePath(QStringLiteral("model"));
+    QFile inside(root.filePath(QStringLiteral("model/textures/asset.png")));
+    QFile outside(root.filePath(QStringLiteral("model-other/asset.png")));
+    ASSERT_TRUE(inside.open(QIODevice::WriteOnly));
+    ASSERT_TRUE(outside.open(QIODevice::WriteOnly));
+    EXPECT_EQ(model_asset_path(folder, inside.fileName()),
+              QFileInfo(inside).canonicalFilePath());
+    EXPECT_TRUE(model_asset_path(folder, outside.fileName()).isEmpty());
+    EXPECT_TRUE(model_asset_path(folder, folder + "/../model-other/asset.png").isEmpty());
 }
 
 TEST(ModelCanvasTest, PreviewKeepsTextureUpright)
@@ -554,7 +590,8 @@ TEST(ModelCanvasTest, CancelObjPreparationDoesNotAddModel)
     EXPECT_TRUE(canvas->scene()->items_by_type("model").isEmpty());
 }
 
-TEST(ModelCanvasTest, ModelImportAndUnlock)
+namespace {
+QByteArray triangle_glb(const QByteArray& hierarchy)
 {
     QByteArray geometry;
     QDataStream binary(&geometry, QIODevice::WriteOnly);
@@ -567,13 +604,12 @@ TEST(ModelCanvasTest, ModelImportAndUnlock)
     for (quint16 index : {0, 1, 2}) {
         binary << index;
     }
-    ASSERT_EQ(geometry.size(), 42);
+    EXPECT_EQ(geometry.size(), 42);
     while (geometry.size() % 4) {
         geometry.append('\0');
     }
 
-    QByteArray json = QByteArrayLiteral(R"({"asset":{"version":"2.0"},"scene":0,
-"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+    QByteArray json = QByteArrayLiteral(R"({"asset":{"version":"2.0"},@HIERARCHY@,
 "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
 "buffers":[{"byteLength":42}],
 "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},
@@ -581,6 +617,7 @@ TEST(ModelCanvasTest, ModelImportAndUnlock)
 "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",
 "min":[-1,-1,0],"max":[1,1,0]},
 {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})");
+    json.replace("@HIERARCHY@", hierarchy);
     while (json.size() % 4) {
         json.append(' ');
     }
@@ -594,6 +631,81 @@ TEST(ModelCanvasTest, ModelImportAndUnlock)
     stream << quint32(geometry.size()) << quint32(0x004E4942);
     stream.writeRawData(geometry.constData(), geometry.size());
 
+    return glb;
+}
+} // namespace
+
+TEST(ModelCanvasTest, BoundsFollowActiveSceneAndNestedTransforms)
+{
+    const auto glb = triangle_glb(R"(
+        "scene":1,"scenes":[{"nodes":[0]},{"nodes":[1]}],
+        "nodes":[{"mesh":0,"translation":[500,0,0]},
+                 {"children":[2,3],"translation":[12,0,0],
+                  "rotation":[0,0,0.70710678,0.70710678],"scale":[2,1,1]},
+                 {"mesh":0},
+                 {"mesh":0,"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,4,0,0,1]}]
+    )");
+    const auto bounds = model_bounds(glb);
+    EXPECT_NEAR(bounds.center.x(), 12, 0.001);
+    EXPECT_NEAR(bounds.center.y(), 4, 0.001);
+    EXPECT_NEAR(bounds.extent, 12, 0.001);
+
+    // Both instances should be visible, with a gap between them.
+    const auto preview = render_model_preview(glb);
+    ASSERT_FALSE(preview.isNull());
+    const auto background = preview.pixel(0, 0);
+    EXPECT_NE(preview.pixel(200, 100), background);
+    EXPECT_EQ(preview.pixel(200, 200), background);
+    EXPECT_NE(preview.pixel(200, 300), background);
+}
+
+TEST(ModelCanvasTest, CloseCommitsActiveCameraBeforeCheckingForChanges)
+{
+    MainWindow window;
+    window.show();
+    auto* canvas = window.tab_pane().current_widget();
+    const auto bytes = triangle_glb(R"(
+        "scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}]
+    )");
+    auto* model = new ModelItem(render_model_preview(bytes), bytes);
+    canvas->scene()->addItem(model);
+    canvas->centerOn(model);
+    model->setSelected(true);
+    auto* toolbar = canvas->findChild<ModelToolbar*>();
+    ASSERT_NE(toolbar, nullptr);
+    QTRY_VERIFY(toolbar->isVisible());
+    auto* button = toolbar->findChild<QToolButton*>();
+    ASSERT_NE(button, nullptr);
+    QTest::mouseClick(button, Qt::LeftButton);
+    auto* viewer = canvas->findChild<QQuickWidget*>();
+    ASSERT_NE(viewer, nullptr);
+    ASSERT_NE(viewer->rootObject(), nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(viewer->rootObject()->property("loaded").toBool(), 10000);
+    canvas->undo_stack()->setClean();
+    canvas->set_modified(false);
+    QTest::mouseClick(button, Qt::LeftButton);
+    EXPECT_FALSE(canvas->is_modified());
+    QTest::mouseClick(button, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(viewer->rootObject()->property("loaded").toBool(), 10000);
+    const auto previous = model->yaw();
+    viewer->rootObject()->setProperty("yaw", previous + 36);
+    EXPECT_FALSE(window.close());
+    auto* dialog = qobject_cast<SaveAllDialog*>(QApplication::activeModalWidget());
+    ASSERT_NE(dialog, nullptr);
+    dialog->close();
+    EXPECT_TRUE(canvas->is_modified());
+    EXPECT_EQ(model->yaw(), previous + 36);
+    canvas->undo_stack()->undo();
+    EXPECT_EQ(model->yaw(), previous);
+    EXPECT_FALSE(canvas->is_modified());
+}
+
+TEST(ModelCanvasTest, ModelImportAndUnlock)
+{
+    const QByteArray glb = triangle_glb(R"(
+        "scene":0,"scenes":[{"nodes":[0]}],
+        "nodes":[{"mesh":0,"translation":[12,0,0]}]
+    )");
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     const QString filename = dir.filePath(QStringLiteral("triangle.glb"));
@@ -628,7 +740,7 @@ TEST(ModelCanvasTest, ModelImportAndUnlock)
     bool hasGeometry = false;
     for (int y = 0; y < thumbnail.height() && !hasGeometry; ++y) {
         for (int x = 0; x < thumbnail.width(); ++x) {
-            if (thumbnail.pixelColor(x, y) != QColor("#28313d")) {
+            if (thumbnail.pixel(x, y) != thumbnail.pixel(0, 0)) {
                 hasGeometry = true;
                 break;
             }

@@ -146,6 +146,7 @@ QString TabPane::get_current_tab_path()
 void TabPane::on_tab_closed(int index)
 {
     CanvasView* canvasview = widget_at(index);
+    canvasview->end_model_edit();
     if (canvasview->is_modified()) {
         // Activated BEFORE the prompt, for correctness rather than
         // cosmetics: FileActions::save_file() saves current_widget(), and

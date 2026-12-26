@@ -2,6 +2,7 @@
 #include "export.h"
 #include "mainwindow.h"
 #include "moveitem.h"
+#include "modelitem.h"
 
 #include <gtest/gtest.h>
 
@@ -117,6 +118,22 @@ TEST_F(SceneExportTest, AnItemRemovedDuringTheExportIsNotReselected)
 }
 
 // ─── SceneToSVGExporter ────────────────────────────────────────────────────
+
+TEST_F(SceneExportTest, SvgEmbedsModelPreview)
+{
+    QImage preview(400, 400, QImage::Format_RGB32);
+    preview.fill(Qt::red);
+    scene_->addItem(new ModelItem(preview, {}));
+    SceneToSVGExporter exporter(scene_.get());
+    ASSERT_TRUE(exporter.get_user_input(nullptr));
+    exporter.prepare();
+    ASSERT_EQ(exporter.nodes().size(), 1);
+    const auto& node = exporter.nodes().first();
+    EXPECT_EQ(node.source.image.pixelColor(200, 200), QColor(Qt::red));
+    const QString svg = SceneToSVGExporter::nodes_to_svg(exporter.nodes(), preview.size());
+    EXPECT_TRUE(svg.contains(QStringLiteral("<image")));
+    EXPECT_TRUE(svg.contains(QStringLiteral("base64,")));
+}
 
 TEST_F(SceneExportTest, SvgPrepareCapturesOneNodePerItem)
 {

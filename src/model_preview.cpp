@@ -6,10 +6,13 @@
 #include <limits>
 #include <vector>
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMatrix4x4>
+#include <QQuaternion>
+#include <QSet>
 #include <QtEndian>
 
 namespace {
@@ -165,8 +168,160 @@ QImage base_color_texture(const QJsonObject& json, const char* bin,
                             int(length)).convertToFormat(QImage::Format_RGB32);
 }
 
+QVector3D vector3(const QJsonArray& values)
+{
+    return {float(values.at(0).toDouble()), float(values.at(1).toDouble()),
+            float(values.at(2).toDouble())};
+}
+
+QMatrix4x4 node_transform(const QJsonObject& node)
+{
+    QMatrix4x4 transform;
+    const auto matrix = node.value("matrix").toArray();
+    if (matrix.size() == 16) {
+        // glTF stores matrices in column-major order.
+        for (int i = 0; i < 16; ++i) {
+            transform(i % 4, i / 4) = float(matrix.at(i).toDouble());
+        }
+        return transform;
+    }
+    const auto translation = node.value("translation").toArray();
+    const auto rotation = node.value("rotation").toArray();
+    const auto scale = node.value("scale").toArray();
+    if (translation.size() == 3) {
+        transform.translate(vector3(translation));
+    }
+    if (rotation.size() == 4) {
+        transform.rotate(QQuaternion(float(rotation.at(3).toDouble()),
+                                     vector3(rotation)));
+    }
+    if (scale.size() == 3) {
+        transform.scale(vector3(scale));
+    }
+    return transform;
+}
+
+struct MeshInstance
+{
+    QJsonArray primitives;
+    QMatrix4x4 world;
+};
+
+std::vector<MeshInstance> scene_meshes(const QJsonObject& json)
+{
+    const auto meshes = json.value("meshes").toArray();
+    const auto nodes = json.value("nodes").toArray();
+    const auto scenes = json.value("scenes").toArray();
+    std::vector<MeshInstance> instances;
+    if (scenes.isEmpty() && nodes.isEmpty()) {
+        for (const QJsonValue& mesh : meshes) {
+            instances.push_back({mesh.toObject().value("primitives").toArray(), {}});
+        }
+        return instances;
+    }
+
+    // A glTF scene is a forest. Visit each node once even for malformed
+    // cyclic input, without recursing on an untrusted hierarchy.
+    struct PendingNode
+    {
+        int index;
+        QMatrix4x4 parent;
+    };
+    std::vector<PendingNode> pending;
+    QSet<int> visited;
+    const auto enqueue = [&](int index, const QMatrix4x4& parent) {
+        if (index >= 0 && index < nodes.size() && !visited.contains(index)) {
+            visited.insert(index);
+            pending.push_back({index, parent});
+        }
+    };
+    if (scenes.isEmpty()) {
+        QSet<int> children;
+        for (const QJsonValue& node : nodes) {
+            for (const QJsonValue& child : node.toObject().value("children").toArray()) {
+                children.insert(child.toInt(-1));
+            }
+        }
+        for (int i = 0; i < nodes.size(); ++i) {
+            if (!children.contains(i)) {
+                enqueue(i, {});
+            }
+        }
+    } else {
+        const int index = json.value("scene").toInt(0);
+        if (index < 0 || index >= scenes.size()) {
+            return {};
+        }
+        const auto scene = scenes.at(index).toObject();
+        for (const QJsonValue& root : scene.value("nodes").toArray()) {
+            enqueue(root.toInt(-1), {});
+        }
+    }
+    while (!pending.empty()) {
+        const auto [index, parent] = pending.back();
+        pending.pop_back();
+        const auto node = nodes.at(index).toObject();
+        const auto world = parent * node_transform(node);
+        const int mesh = node.value("mesh").toInt(-1);
+        if (mesh >= 0 && mesh < meshes.size()) {
+            const auto primitives = meshes.at(mesh).toObject().value("primitives").toArray();
+            instances.push_back({primitives, world});
+        }
+        for (const QJsonValue& child : node.value("children").toArray()) {
+            enqueue(child.toInt(-1), world);
+        }
+    }
+    return instances;
+}
+
+struct SceneBounds
+{
+    static constexpr float limit = std::numeric_limits<float>::max();
+    QVector3D low{limit, limit, limit};
+    QVector3D high{-limit, -limit, -limit};
+
+    void include(const QVector3D& point)
+    {
+        for (int axis = 0; axis < 3; ++axis) {
+            low[axis] = std::min(low[axis], point[axis]);
+            high[axis] = std::max(high[axis], point[axis]);
+        }
+    }
+
+    bool include_box(const QJsonObject& position, const QMatrix4x4& world)
+    {
+        const auto minimum = position.value("min").toArray();
+        const auto maximum = position.value("max").toArray();
+        if (minimum.size() != 3 || maximum.size() != 3) {
+            return false;
+        }
+        const auto a = vector3(minimum);
+        const auto b = vector3(maximum);
+        // Rotation or negative scale can put any corner at an extremum.
+        for (float x : {a.x(), b.x()}) {
+            for (float y : {a.y(), b.y()}) {
+                for (float z : {a.z(), b.z()}) {
+                    include(world.map(QVector3D(x, y, z)));
+                }
+            }
+        }
+        return true;
+    }
+
+    QVector3D center() const { return (low + high) / 2; }
+    float extent() const
+    {
+        if (low.x() > high.x()) {
+            return 0;
+        }
+        const auto size = high - low;
+        return std::max({size.x(), size.y(), size.z()});
+    }
+};
+
 struct Cloud
 {
+    QMatrix4x4 world;
     Accessor position;
     Accessor uv;
     IndexAccessor index;
@@ -210,40 +365,21 @@ ModelBounds model_bounds(const QByteArray& glb)
     }
     const QJsonObject json = QJsonDocument::fromJson(glb.mid(20, jsonSize)).object();
     const QJsonArray accessors = json.value("accessors").toArray();
-    QVector3D low(std::numeric_limits<float>::max(),
-                  std::numeric_limits<float>::max(),
-                  std::numeric_limits<float>::max());
-    QVector3D high(-low.x(), -low.y(), -low.z());
-    bool found = false;
-    for (const QJsonValue& mesh : json.value("meshes").toArray()) {
-        for (const QJsonValue& primitive : mesh.toObject().value("primitives").toArray()) {
+    SceneBounds bounds;
+    for (const auto& instance : scene_meshes(json)) {
+        for (const QJsonValue& primitive : instance.primitives) {
             const int index = primitive.toObject().value("attributes").toObject()
                                   .value("POSITION").toInt(-1);
-            if (index < 0 || index >= accessors.size()) {
-                continue;
-            }
-            const QJsonObject position = accessors.at(index).toObject();
-            const QJsonArray minimum = position.value("min").toArray();
-            const QJsonArray maximum = position.value("max").toArray();
-            if (minimum.size() != 3 || maximum.size() != 3) {
-                continue;
-            }
-            found = true;
-            for (int axis = 0; axis < 3; ++axis) {
-                low[axis] = std::min(low[axis], float(minimum.at(axis).toDouble()));
-                high[axis] = std::max(high[axis], float(maximum.at(axis).toDouble()));
+            if (index >= 0 && index < accessors.size()) {
+                bounds.include_box(accessors.at(index).toObject(), instance.world);
             }
         }
     }
-    if (!found) {
-        return {};
-    }
-    const float extent = std::max({high.x() - low.x(), high.y() - low.y(),
-                                   high.z() - low.z()});
+    const float extent = bounds.extent();
     if (!std::isfinite(extent) || extent <= 0) {
         return {};
     }
-    return {(low + high) / 2, extent};
+    return {bounds.center(), extent};
 }
 
 QImage render_model_preview(const QByteArray& glb)
@@ -277,14 +413,10 @@ QImage render_model_preview(const QByteArray& glb)
     }
 
     std::vector<Cloud> clouds;
-    QVector3D low(std::numeric_limits<float>::max(),
-                  std::numeric_limits<float>::max(),
-                  std::numeric_limits<float>::max());
-    QVector3D high(-low.x(), -low.y(), -low.z());
-    const QJsonArray meshes = json.value("meshes").toArray();
-    for (const QJsonValue& meshValue : meshes) {
-        for (const QJsonValue& primitiveValue : meshValue.toObject()
-                 .value("primitives").toArray()) {
+    SceneBounds bounds;
+    QHash<int, QImage> textures;
+    for (const auto& instance : scene_meshes(json)) {
+        for (const QJsonValue& primitiveValue : instance.primitives) {
             const QJsonObject primitive = primitiveValue.toObject();
             const QJsonObject attrs = primitive.value("attributes").toObject();
             Cloud cloud;
@@ -303,23 +435,21 @@ QImage render_model_preview(const QByteArray& glb)
             if (primitive.contains("indices") && !cloud.index.valid()) {
                 continue;
             }
-            cloud.texture = base_color_texture(json, bin, binSize, primitive);
+            cloud.world = instance.world;
+            const int material = primitive.value("material").toInt(-1);
+            if (!textures.contains(material)) {
+                textures.insert(material, base_color_texture(json, bin, binSize, primitive));
+            }
+            cloud.texture = textures.value(material);
             const QJsonObject position = json.value("accessors").toArray()
                                              .at(attrs.value("POSITION").toInt())
                                              .toObject();
-            const QJsonArray minimum = position.value("min").toArray();
-            const QJsonArray maximum = position.value("max").toArray();
-            if (minimum.size() == 3 && maximum.size() == 3) {
-                for (int axis = 0; axis < 3; ++axis) {
-                    low[axis] = std::min(low[axis], float(minimum.at(axis).toDouble()));
-                    high[axis] = std::max(high[axis], float(maximum.at(axis).toDouble()));
-                }
-            } else {
+            if (!bounds.include_box(position, cloud.world)) {
                 for (int i = 0; i < cloud.position.count; ++i) {
-                    for (int axis = 0; axis < 3; ++axis) {
-                        low[axis] = std::min(low[axis], cloud.position.value(i, axis));
-                        high[axis] = std::max(high[axis], cloud.position.value(i, axis));
-                    }
+                    const QVector3D point(cloud.position.value(i, 0),
+                                          cloud.position.value(i, 1),
+                                          cloud.position.value(i, 2));
+                    bounds.include(cloud.world.map(point));
                 }
             }
             clouds.push_back(std::move(cloud));
@@ -328,9 +458,8 @@ QImage render_model_preview(const QByteArray& glb)
     if (clouds.empty()) {
         return {};
     }
-    const QVector3D center = (low + high) / 2;
-    const float extent = std::max({high.x() - low.x(), high.y() - low.y(),
-                                   high.z() - low.z()});
+    const QVector3D center = bounds.center();
+    const float extent = bounds.extent();
     if (!std::isfinite(extent) || extent <= 0) {
         return {};
     }
@@ -350,7 +479,7 @@ QImage render_model_preview(const QByteArray& glb)
             const QVector3D point(cloud.position.value(i, 0),
                                   cloud.position.value(i, 1),
                                   cloud.position.value(i, 2));
-            const QVector3D rotated = rotation.map(point - center);
+            const QVector3D rotated = rotation.map(cloud.world.map(point) - center);
             vertices.push_back({ksize / 2.0f + rotated.x() * scale,
                                 ksize / 2.0f - rotated.y() * scale,
                                 rotated.z(),

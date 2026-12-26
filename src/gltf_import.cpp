@@ -1,4 +1,5 @@
 #include "gltf_import.h"
+#include "model_asset_path.h"
 
 #include <QDataStream>
 #include <QDir>
@@ -66,10 +67,8 @@ Resource read_resource(const QString& uri, const QDir& sourceDir,
         return {{}, QObject::tr("Only local relative model resources are supported")};
     }
     const QString path = sourceDir.absoluteFilePath(relative);
-    const QString canonicalRoot = QFileInfo(sourceDir.absolutePath()).canonicalFilePath();
-    const QString canonicalPath = QFileInfo(path).canonicalFilePath();
-    if (canonicalRoot.isEmpty() || canonicalPath.isEmpty()
-        || !canonicalPath.startsWith(canonicalRoot + QDir::separator())) {
+    const QString canonicalPath = model_asset_path(sourceDir.absolutePath(), path);
+    if (canonicalPath.isEmpty()) {
         return {{}, QObject::tr("Model resource is missing or outside its folder: %1")
                          .arg(relative)};
     }
