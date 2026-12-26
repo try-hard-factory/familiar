@@ -1,10 +1,12 @@
 #include "actions/actions.h"
 #include "core/settingshandler.h"
 #include "widgets/command_palette.h"
+#include "widgets/settings_style.h"
 
 #include <gtest/gtest.h>
 
 #include <QAction>
+#include <QCoreApplication>
 #include <QDialog>
 #include <QJsonArray>
 #include <QJsonValue>
@@ -45,6 +47,29 @@ private:
 };
 
 } // namespace
+
+TEST(CommandPaletteTest, UsesSettingsColorsAcrossCanvasPresets)
+{
+    ActionRegistry registry;
+    auto* settings = SettingsHandler::get_instance();
+    const auto previous = settings->json_value("Colors", "current_preset");
+    settings->set_current_preset(static_cast<int>(EPresets::DarkPreset));
+    CommandPalette dark(registry);
+    settings->set_current_preset(static_cast<int>(EPresets::LightPreset));
+    CommandPalette light(registry);
+    settings->set_json_value("Colors", "current_preset", previous);
+
+    EXPECT_EQ(dark.styleSheet(), light.styleSheet());
+    dark.ensurePolished();
+    const auto& colors = familiar::settings_style::palette();
+    const auto* search = dark.findChild<QLineEdit*>();
+    const auto* results = dark.findChild<QTreeWidget*>();
+    ASSERT_NE(search, nullptr);
+    ASSERT_NE(results, nullptr);
+    EXPECT_EQ(search->palette().base().color(), colors.background);
+    EXPECT_EQ(results->palette().base().color(), colors.hoverBg);
+    EXPECT_EQ(results->palette().text().color(), colors.text);
+}
 
 TEST(CommandPaletteTest, SearchShowsCurrentShortcutAndSelectsAction)
 {
@@ -249,4 +274,136 @@ TEST(CommandPaletteTest, ExecutesCurrentShortcutsWhileOpen)
                     Qt::Key_Plus,
                     Qt::ControlModifier | Qt::ShiftModifier);
     EXPECT_EQ(third.selected_action(), &zoomAction);
+}
+
+TEST(CommandPaletteTest, UndoAndRedoStayInSearchAfterDeletingTheQuery)
+{
+    ScopedPaletteHistory history;
+    ActionRegistry registry;
+    QAction canvasEdit;
+    canvasEdit.setShortcuts({QKeySequence::Undo, QKeySequence::Redo});
+    registry.add(Action::make("canvas_edit", "Canvas edit"));
+    registry["canvas_edit"].set_qaction(&canvasEdit);
+
+    CommandPalette palette(registry);
+    palette.show();
+    auto* search = palette.findChild<QLineEdit*>();
+    ASSERT_NE(search, nullptr);
+    QTest::keyClicks(search, "edit");
+    QTest::keySequence(search, QKeySequence::Undo);
+    ASSERT_TRUE(search->text().isEmpty());
+    ASSERT_TRUE(search->isRedoAvailable());
+    QTest::keySequence(search, QKeySequence::Redo);
+    ASSERT_EQ(search->text(), QStringLiteral("edit"));
+    QTest::keySequence(search, QKeySequence::SelectAll);
+    QTest::keyClick(search, Qt::Key_Backspace);
+    ASSERT_TRUE(search->text().isEmpty());
+    ASSERT_TRUE(search->isUndoAvailable());
+    QTest::keySequence(search, QKeySequence::Undo);
+    EXPECT_EQ(search->text(), QStringLiteral("edit"));
+    QTest::keySequence(search, QKeySequence::Redo);
+    EXPECT_TRUE(search->text().isEmpty());
+    EXPECT_TRUE(palette.isVisible());
+    EXPECT_EQ(palette.selected_action(), nullptr);
+}
+
+TEST(CommandPaletteTest, PageKeysNavigateResultsFromEitherWidget)
+{
+    ScopedPaletteHistory history;
+    ActionRegistry registry;
+    QObject owner;
+    for (int i = 0; i < 30; ++i) {
+        const QString id = QStringLiteral("page_%1").arg(i);
+        auto* action = new QAction(id, &owner);
+        registry.add(Action::make(id, id));
+        registry[id].set_qaction(action);
+    }
+    registry["page_0"].qaction()->setShortcut(Qt::Key_PageUp);
+    registry["page_1"].qaction()->setShortcut(Qt::Key_PageDown);
+
+    CommandPalette palette(registry);
+    palette.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&palette));
+    auto* search = palette.findChild<QLineEdit*>();
+    auto* results = palette.findChild<QTreeWidget*>();
+    ASSERT_NE(search, nullptr);
+    ASSERT_NE(results, nullptr);
+    QTest::keyClick(search, Qt::Key_PageDown);
+    const auto row = results->indexOfTopLevelItem(results->currentItem());
+    EXPECT_GT(row, 1);
+    EXPECT_EQ(palette.focusWidget(), search);
+    results->setFocus();
+    QTest::keyClick(results, Qt::Key_PageUp);
+    EXPECT_LT(results->indexOfTopLevelItem(results->currentItem()), row);
+    EXPECT_TRUE(palette.isVisible());
+    EXPECT_EQ(palette.selected_action(), nullptr);
+}
+
+TEST(CommandPaletteTest, ShiftedCommandShortcutsWorkWithSearchText)
+{
+    ScopedPaletteHistory history;
+    ActionRegistry registry;
+    QAction action;
+    registry.add(Action::make("shifted", "Shifted command"));
+    registry["shifted"].set_qaction(&action);
+    const auto modifiers = Qt::ControlModifier | Qt::ShiftModifier;
+    for (const auto key : {Qt::Key_A, Qt::Key_C, Qt::Key_V}) {
+        action.setShortcut(QKeyCombination(modifiers, key));
+        CommandPalette palette(registry);
+        palette.show();
+        auto* search = palette.findChild<QLineEdit*>();
+        ASSERT_NE(search, nullptr);
+        search->setText(QStringLiteral("command"));
+        QTest::keyClick(search, key, modifiers);
+        EXPECT_EQ(palette.selected_action(), &action);
+    }
+}
+
+TEST(CommandPaletteTest, ExcludesItselfButKeepsTheToggleShortcut)
+{
+    ScopedPaletteHistory history;
+    ActionRegistry registry;
+    QAction action;
+    action.setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+P")));
+    registry.add(Action::make("command_palette", "Command Palette..."));
+    registry["command_palette"].set_qaction(&action);
+    CommandPalette palette(registry);
+    palette.show();
+    auto* search = palette.findChild<QLineEdit*>();
+    ASSERT_NE(search, nullptr);
+    search->setText(QStringLiteral("command palette"));
+    QTest::keyClick(search, Qt::Key_Return);
+    EXPECT_TRUE(palette.isVisible());
+    EXPECT_EQ(palette.selected_action(), nullptr);
+    QTest::keySequence(search, action.shortcut());
+    EXPECT_FALSE(palette.isVisible());
+    EXPECT_EQ(palette.result(), int(QDialog::Rejected));
+}
+
+TEST(CommandPaletteTest, ActionChangesUpdateResultsWithoutRetyping)
+{
+    ScopedPaletteHistory history;
+    ActionRegistry registry;
+    QAction action;
+    action.setEnabled(false);
+    registry.add(Action::make("palette_save", "Save"));
+    registry["palette_save"].set_qaction(&action);
+    CommandPalette palette(registry);
+    palette.show();
+    auto* search = palette.findChild<QLineEdit*>();
+    auto* results = palette.findChild<QTreeWidget*>();
+    ASSERT_NE(search, nullptr);
+    ASSERT_NE(results, nullptr);
+    search->setText(QStringLiteral("save"));
+    ASSERT_EQ(results->topLevelItemCount(), 1);
+    ASSERT_TRUE(results->topLevelItem(0)->isDisabled());
+    action.setEnabled(true);
+    action.setShortcut(QKeySequence(QStringLiteral("Ctrl+S")));
+    QCoreApplication::processEvents();
+    ASSERT_EQ(results->topLevelItemCount(), 1);
+    EXPECT_FALSE(results->topLevelItem(0)->isDisabled());
+    EXPECT_EQ(results->topLevelItem(0)->text(2),
+              action.shortcut().toString(QKeySequence::NativeText));
+    QTest::keyClick(search, Qt::Key_Return);
+    EXPECT_EQ(palette.selected_action(), &action);
 }

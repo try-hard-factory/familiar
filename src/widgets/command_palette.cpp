@@ -4,12 +4,14 @@
 #include "actions/menu_structure.h"
 #include "core/settingshandler.h"
 #include "widgets/dialog_style.h"
+#include "widgets/settings_style.h"
 
 #include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
 #include <QChar>
 #include <QColor>
+#include <QCoreApplication>
 #include <QEvent>
 #include <QFont>
 #include <QHBoxLayout>
@@ -25,6 +27,7 @@
 #include <QStyle>
 #include <QStyleOptionViewItem>
 #include <QStyledItemDelegate>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -39,18 +42,13 @@ constexpr int ksecondaryColumnWidth = 195;
 constexpr int kshortcutColumnWidth = 155;
 constexpr int kresultHeight = 28;
 constexpr int krowSpacing = 5;
-constexpr int kdimTextAlpha = 155;
-constexpr int kselectionAccentPercent = 24;
 constexpr int kRecentCommandLimit = 5;
 constexpr int kShortcutTimeoutMs = 1500;
 
 class ShortcutDelegate final : public QStyledItemDelegate
 {
 public:
-    ShortcutDelegate(const QColor& text, QWidget* parent)
-        : QStyledItemDelegate(parent)
-        , text_(text)
-    {}
+    using QStyledItemDelegate::QStyledItemDelegate;
 
     void paint(QPainter* painter,
                const QStyleOptionViewItem& option,
@@ -71,9 +69,13 @@ public:
             return;
         }
 
+        const auto& colors = familiar::settings_style::palette();
+        const QColor& ink = option.state & QStyle::State_Enabled
+                                ? colors.text
+                                : colors.mutedText;
         if (shortcut.contains(QLatin1String(", "))) {
             painter->save();
-            painter->setPen(text_);
+            painter->setPen(ink);
             painter->drawText(option.rect.adjusted(0, 0, -7, 0),
                               Qt::AlignRight | Qt::AlignVCenter,
                               shortcut);
@@ -103,14 +105,8 @@ public:
             if (badge.left() < option.rect.left()) {
                 break;
             }
-            QColor ink = text_;
-            ink.setAlpha(option.state & QStyle::State_Enabled ? 190 : 95);
-            QColor outline = text_;
-            outline.setAlpha(75);
-            QColor fill = text_;
-            fill.setAlpha(18);
-            painter->setPen(outline);
-            painter->setBrush(fill);
+            painter->setPen(colors.border);
+            painter->setBrush(colors.chipBackground);
             painter->drawRoundedRect(badge, 3, 3);
             painter->setPen(ink);
             painter->drawText(badge, Qt::AlignCenter, key);
@@ -118,9 +114,6 @@ public:
         }
         painter->restore();
     }
-
-private:
-    QColor text_;
 };
 
 void collect_categories(const QList<MenuNode>& nodes,
@@ -149,6 +142,30 @@ QString shortcut_text(const QAction& action)
     return labels.join(QStringLiteral(", "));
 }
 
+bool is_search_input(const QLineEdit& search, const QKeyEvent& event)
+{
+    const auto modifiers = event.modifiers();
+    if ((modifiers == Qt::NoModifier || modifiers == Qt::ShiftModifier)
+        && !event.text().isEmpty()) {
+        return true;
+    }
+    const bool hasText = !search.text().isEmpty();
+    // An empty edit can still undo a deletion or redo typing.
+    if (event.matches(QKeySequence::Undo)) {
+        return hasText || search.isUndoAvailable();
+    }
+    if (event.matches(QKeySequence::Redo)) {
+        return hasText || search.isRedoAvailable();
+    }
+    return event.matches(QKeySequence::Paste)
+           || (hasText
+               && (event.key() == Qt::Key_Delete
+                   || event.key() == Qt::Key_Backspace
+                   || event.matches(QKeySequence::SelectAll)
+                   || event.matches(QKeySequence::Copy)
+                   || event.matches(QKeySequence::Cut)));
+}
+
 } // namespace
 
 CommandPalette::CommandPalette(ActionRegistry& registry, QWidget* parent)
@@ -162,24 +179,6 @@ CommandPalette::CommandPalette(ActionRegistry& registry, QWidget* parent)
     setFixedSize(kdialogWidth, kdialogHeight);
 
     familiar::dialog_style::apply_dialog_shadow(this);
-
-    const auto colors
-        = SettingsHandler::get_instance()->get_current_color_preset();
-    const QColor& background = colors[EPresetsColorIdx::BackgroundColor];
-    const QColor& textColor = colors[EPresetsColorIdx::TextColor];
-    const QColor& border = colors[EPresetsColorIdx::BorderColor];
-    const QColor& accent = colors[EPresetsColorIdx::SelectionColor];
-    QColor dimText = textColor;
-    dimText.setAlpha(kdimTextAlpha);
-    detailText_ = dimText;
-    const auto blend = [](int base, int highlight) {
-        return (base * (100 - kselectionAccentPercent)
-                + highlight * kselectionAccentPercent)
-               / 100;
-    };
-    const QColor selection(blend(background.red(), accent.red()),
-                           blend(background.green(), accent.green()),
-                           blend(background.blue(), accent.blue()));
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(7, 7, 7, 7);
@@ -219,32 +218,33 @@ CommandPalette::CommandPalette(ActionRegistry& registry, QWidget* parent)
     results_->header()->resizeSection(1, ksecondaryColumnWidth);
     results_->header()->setSectionResizeMode(2, QHeaderView::Fixed);
     results_->header()->resizeSection(2, kshortcutColumnWidth);
-    results_->setItemDelegateForColumn(2,
-                                       new ShortcutDelegate(textColor,
-                                                            results_));
+    results_->setItemDelegateForColumn(2, new ShortcutDelegate(results_));
     results_->setAccessibleName(tr("Matching commands"));
     results_->installEventFilter(this);
     outer->addWidget(results_, 1);
 
+    const auto& colors = familiar::settings_style::palette();
     const QString sheet
-        = familiar::dialog_style::panel_style_sheet("QDialog",
-                                                    background,
-                                                    border,
-                                                    textColor,
-                                                    0)
+        = familiar::settings_style::root_style_sheet()
+          + familiar::dialog_style::panel_style_sheet("QDialog",
+                                                      colors.hoverBg,
+                                                      colors.border,
+                                                      colors.text,
+                                                      0)
           + QStringLiteral(
                 "QWidget#commandPaletteSearchBox {"
                 "  background-color: %1; border: 1px solid %3;"
                 "  border-radius: 5px;"
                 "}"
-                "QLabel#commandPalettePrompt { color: %3; font-size: 15px; }"
+                "QLabel#commandPalettePrompt { color: %2; font-size: 15px; }"
                 "QLineEdit#commandPaletteSearch {"
                 "  background-color: %1; color: %2;"
                 "  border: none; padding: 0; font-size: 14px;"
-                "  selection-background-color: %3;"
+                "  placeholder-text-color: %5;"
+                "  selection-background-color: %4; selection-color: %2;"
                 "}"
                 "QTreeWidget#commandPaletteResults {"
-                "  background-color: %1; color: %2; border: none;"
+                "  background-color: %6; color: %2; border: none;"
                 "  outline: none;"
                 "}"
                 "QTreeWidget#commandPaletteResults::item {"
@@ -256,11 +256,12 @@ CommandPalette::CommandPalette(ActionRegistry& registry, QWidget* parent)
                 "QTreeWidget#commandPaletteResults::item:disabled {"
                 "  color: %5;"
                 "}")
-                .arg(background.name(),
-                     textColor.name(),
-                     accent.name(),
-                     selection.name(),
-                     dimText.name(QColor::HexArgb));
+                .arg(colors.background.name(),
+                     colors.text.name(),
+                     colors.navSelectedBg.name(),
+                     colors.popupItemHover.name(),
+                     colors.mutedText.name(),
+                     colors.hoverBg.name());
     setStyleSheet(sheet);
 
     collect_categories(menu_structure(), {}, categories_);
@@ -285,6 +286,20 @@ CommandPalette::CommandPalette(ActionRegistry& registry, QWidget* parent)
             &QTreeWidget::itemActivated,
             this,
             [this](QTreeWidgetItem* item) { activate_item(item); });
+
+    // A selection change can enable a whole group of actions at once.
+    // Rebuild once after the group has settled.
+    auto* refresh = new QTimer(this);
+    refresh->setSingleShot(true);
+    connect(refresh, &QTimer::timeout, this, &CommandPalette::refresh_results);
+    for (const Action* action : registry_.all()) {
+        if (QAction* qaction = action->qaction()) {
+            connect(qaction,
+                    &QAction::changed,
+                    refresh,
+                    qOverload<>(&QTimer::start));
+        }
+    }
     refresh_results();
 }
 
@@ -296,29 +311,40 @@ void CommandPalette::showEvent(QShowEvent* event)
 
 bool CommandPalette::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == search_ || watched == results_) {
-        const bool commit = event->type() == QEvent::KeyPress;
-        if (commit || event->type() == QEvent::ShortcutOverride) {
-            auto* key = static_cast<QKeyEvent*>(event);
-            if (commit) {
-                if (watched == search_ && key->key() == Qt::Key_Down) {
-                    move_selection(1);
-                    return true;
-                }
-                if (watched == search_ && key->key() == Qt::Key_Up) {
-                    move_selection(-1);
-                    return true;
-                }
-                if (key->key() == Qt::Key_Escape) {
-                    reject();
-                    return true;
-                }
+    const bool commit = event->type() == QEvent::KeyPress;
+    if ((watched != search_ && watched != results_)
+        || (!commit && event->type() != QEvent::ShortcutOverride)) {
+        return QDialog::eventFilter(watched, event);
+    }
+
+    auto* key = static_cast<QKeyEvent*>(event);
+    const bool inSearch = watched == search_;
+    // Let the tree calculate a page from its viewport, even while typing
+    // in the search field. These keys also change canvas Z order.
+    if ((key->key() == Qt::Key_PageUp || key->key() == Qt::Key_PageDown)
+        && (key->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier) {
+        if (commit) {
+            pendingShortcut_ = {};
+            if (!inSearch) {
+                return false;
             }
-            if (handle_shortcut(key, watched == search_, commit)) {
-                key->accept();
-                return true;
-            }
+            QCoreApplication::sendEvent(results_, key);
         }
+        key->accept();
+        return true;
+    }
+    if (commit && inSearch
+        && (key->key() == Qt::Key_Down || key->key() == Qt::Key_Up)) {
+        move_selection(key->key() == Qt::Key_Down ? 1 : -1);
+        return true;
+    }
+    if (commit && key->key() == Qt::Key_Escape) {
+        reject();
+        return true;
+    }
+    if (handle_shortcut(key, inSearch, commit)) {
+        key->accept();
+        return true;
     }
     return QDialog::eventFilter(watched, event);
 }
@@ -338,29 +364,9 @@ bool CommandPalette::handle_shortcut(QKeyEvent* event,
     }
 
     const Qt::KeyboardModifiers modifiers = event->modifiers();
-    if (pendingShortcut_.isEmpty() && inSearch) {
-        if (!search_->text().isEmpty()
-            && (event->key() == Qt::Key_Delete
-                || event->key() == Qt::Key_Backspace)) {
-            return false;
-        }
-        const bool plainText = modifiers == Qt::NoModifier
-                               || modifiers == Qt::ShiftModifier;
-        if (plainText && !event->text().isEmpty()) {
-            return false;
-        }
-        const bool commandModifier = modifiers.testFlag(Qt::ControlModifier)
-                                     || modifiers.testFlag(Qt::MetaModifier);
-        const bool noAlt = !modifiers.testFlag(Qt::AltModifier);
-        if (commandModifier && noAlt) {
-            const int key = event->key();
-            if (key == Qt::Key_V
-                || (!search_->text().isEmpty()
-                    && (key == Qt::Key_A || key == Qt::Key_C || key == Qt::Key_X
-                        || key == Qt::Key_Z || key == Qt::Key_Y))) {
-                return false;
-            }
-        }
+    if (pendingShortcut_.isEmpty() && inSearch
+        && is_search_input(*search_, *event)) {
+        return false;
     }
 
     const auto candidate_for = [this](Qt::KeyboardModifiers keyModifiers,
@@ -511,7 +517,7 @@ void CommandPalette::refresh_results()
 
     const auto matches_search = [&terms](const Action* action) {
         QAction* qaction = action->qaction();
-        if (!qaction) {
+        if (!qaction || action->id() == QLatin1String("command_palette")) {
             return false;
         }
         const bool recent = action->id().startsWith(
@@ -542,7 +548,7 @@ void CommandPalette::refresh_results()
     const auto add_heading = [this](const QString& title) {
         auto* item = new QTreeWidgetItem(results_);
         item->setText(0, title.toUpper());
-        item->setForeground(0, detailText_);
+        item->setForeground(0, familiar::settings_style::palette().mutedText);
         QFont font = results_->font();
         font.setBold(true);
         item->setFont(0, font);
@@ -571,7 +577,7 @@ void CommandPalette::refresh_results()
         auto* item = new QTreeWidgetItem(results_);
         item->setText(0, label);
         item->setText(1, detail);
-        item->setForeground(1, detailText_);
+        item->setForeground(1, familiar::settings_style::palette().mutedText);
         item->setText(2, shortcut_text(*qaction));
         item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
         item->setData(0, Qt::UserRole, action->id());

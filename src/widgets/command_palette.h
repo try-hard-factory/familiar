@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QColor>
 #include <QDialog>
 #include <QElapsedTimer>
 #include <QHash>
@@ -44,7 +43,6 @@ private:
     ActionRegistry& registry_;
     QLineEdit* search_ = nullptr;
     QTreeWidget* results_ = nullptr;
-    QColor detailText_;
     QHash<QString, QString> categories_;
     QStringList recentIds_;
     QKeySequence pendingShortcut_;
