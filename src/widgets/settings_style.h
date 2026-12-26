@@ -5,11 +5,8 @@
 
 namespace familiar::settings_style {
 
-// Fixed white palette for the Settings window
-// (ui/settings_window.cpp and everything it hosts) - deliberately NOT
-// sourced from SettingsHandler::getCurrentColorPreset() like
-// dialog_style.h's helpers. This one window always renders
-// in the same scheme regardless of the user's chosen app-wide accent.
+// Settings and the command palette share a fixed light scheme independent
+// of the current canvas color preset.
 struct Palette
 {
     QColor background;
