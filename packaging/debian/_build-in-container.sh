@@ -18,7 +18,7 @@ echo "Building familiar ${VERSION} .deb (AppImage-in-deb) in $(cat /etc/os-relea
 
 apt-get -y -qq update
 apt-get -y --no-install-recommends install \
-  build-essential cmake qt6-base-dev python3 fuse libfuse2 file wget git ca-certificates
+  build-essential cmake qt6-base-dev libqt6sql6-sqlite python3 fuse libfuse2 file wget git ca-certificates
 
 # Same reason Linux-pack.yml's deb-pack/rpm-pack jobs need this - /work
 # is bind-mounted from the host, owned by the host user's UID, not
@@ -40,14 +40,7 @@ cmake --build build --parallel "$(nproc)"
 mkdir -p AppDir
 DESTDIR="$(pwd)/AppDir" cmake --install build
 
-# apt's Qt6 names the binary qmake6 (Debian/Ubuntu's own convention),
-# not qmake - see appimage-pack's own comment on why this differs from
-# the pinned install-qt-action path.
-export QMAKE="$(which qmake6 2>/dev/null || which qmake)"
-# FUSE-mounting inside a container is unreliable - same reasoning
-# appimage-pack's CI job already documents.
-export APPIMAGE_EXTRACT_AND_RUN=1
-./linuxdeploy-x86_64.AppImage --appdir AppDir --plugin qt --output appimage
+bash /work/packaging/linux/build-appimage.sh
 
 APPIMAGE_FILE=$(find . -maxdepth 1 -iname "*.AppImage" ! -iname "linuxdeploy*")
 mv "$APPIMAGE_FILE" "familiar-${VERSION}-x86_64.AppImage"
