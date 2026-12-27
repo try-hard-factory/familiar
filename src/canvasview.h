@@ -359,12 +359,8 @@ private:
     void start_model_edit(ModelItem* model);
     void prepare_model(ModelItem* model);
     void update_model_viewer_pos();
-    ModelItem* insert_model_file(const QString& filename,
-                                 const QPointF& scenePos);
-    ModelItem* insert_prepared_model(const QString& filename,
-                                    const QPointF& scenePos,
-                                    QByteArray bytes,
-                                    const QImage& preview);
+    void insert_model_files(const QStringList& filenames, const QPointF& scenePos);
+    void start_next_model_import();
     // Shows RawImportDialog and applies the answer to imageImportSession_
     // (setQueueChoice()/setOneShotChoice(), plus persisting to
     // Items/raw_import_choice if "Remember choice" was checked) - shared
@@ -386,7 +382,9 @@ private:
     QQuickWidget* modelViewer_ = nullptr;
     std::unique_ptr<QTemporaryFile> modelPreviewFile_;
     QSet<QUuid> preparingModels_;
-    QSet<ThreadedIO*> modelImportWorkers_;
+    // One worker per batch. Only the first may be running, even if a
+    // canceled dialog is dismissed before its worker has stopped.
+    QList<ThreadedIO*> modelImportWorkers_;
     ModelItem* activeModel_ = nullptr;
 
     MainWindow& mainwindow_;

@@ -1,5 +1,6 @@
 #include "canvasscene.h"
 #include "canvasview.h"
+#include "fileio.h"
 #include "fml_archive.h"
 #include "gltf_import.h"
 #include "obj_import.h"
@@ -9,6 +10,7 @@
 #include "model_preview.h"
 #include "ui/model_toolbar.h"
 #include "widgets/dialogs.h"
+#include "widgets/message_box.h"
 #include "widgets/save_all_dialog.h"
 
 #include <gtest/gtest.h>
@@ -21,6 +23,8 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QTemporaryDir>
@@ -115,7 +119,9 @@ TEST(ModelCanvasTest, ViewerQmlLoads)
     auto* previewItem = viewer.rootObject()->findChild<QQuickItem*>(
         QStringLiteral("modelPreview"));
     ASSERT_NE(previewItem, nullptr);
-    QTRY_COMPARE(previewItem->property("status").toInt(), 1); // Image.Ready
+    ASSERT_TRUE(QTest::qWaitFor([previewItem] {
+        return previewItem->property("status").toInt() == 1; // Image.Ready
+    }));
     EXPECT_TRUE(previewItem->isVisible());
 }
 
@@ -361,7 +367,9 @@ TEST(ModelCanvasTest, GltfImportBundlesExternalFilesForProjectSave)
     CanvasView* canvas = window.tab_pane().current_widget();
     ASSERT_NE(canvas, nullptr);
     canvas->do_insert_images({QUrl::fromLocalFile(gltfPath)}, QPoint(160, 160));
-    QTRY_COMPARE(canvas->scene()->items_by_type("model").size(), 1);
+    ASSERT_TRUE(QTest::qWaitFor([canvas] {
+        return canvas->scene()->items_by_type("model").size() == 1;
+    }, 60000));
     const auto models = canvas->scene()->items_by_type("model");
     ASSERT_EQ(models.size(), 1);
     auto* model = dynamic_cast<ModelItem*>(models.first());
@@ -454,7 +462,9 @@ TEST(ModelCanvasTest, ObjImportBundlesMaterialAndTextureForProjectSave)
     CanvasView* canvas = window.tab_pane().current_widget();
     ASSERT_NE(canvas, nullptr);
     canvas->do_insert_images({QUrl::fromLocalFile(objPath)}, QPoint(160, 160));
-    QTRY_COMPARE(canvas->scene()->items_by_type("model").size(), 1);
+    ASSERT_TRUE(QTest::qWaitFor([canvas] {
+        return canvas->scene()->items_by_type("model").size() == 1;
+    }, 60000));
     const auto models = canvas->scene()->items_by_type("model");
     ASSERT_EQ(models.size(), 1);
     auto* model = dynamic_cast<ModelItem*>(models.first());
@@ -587,7 +597,7 @@ TEST(ModelCanvasTest, CancelObjPreparationDoesNotAddModel)
     QPointer<ProgressDialog> progress = canvas->findChild<ProgressDialog*>();
     ASSERT_FALSE(progress.isNull());
     progress->reject();
-    QTRY_VERIFY(progress.isNull());
+    ASSERT_TRUE(QTest::qWaitFor([&progress] { return progress.isNull(); }));
     EXPECT_TRUE(canvas->scene()->items_by_type("model").isEmpty());
 }
 
@@ -674,20 +684,24 @@ TEST(ModelCanvasTest, CloseCommitsActiveCameraBeforeCheckingForChanges)
     model->setSelected(true);
     auto* toolbar = canvas->findChild<ModelToolbar*>();
     ASSERT_NE(toolbar, nullptr);
-    QTRY_VERIFY(toolbar->isVisible());
+    ASSERT_TRUE(QTest::qWaitFor([toolbar] { return toolbar->isVisible(); }));
     auto* button = toolbar->findChild<QToolButton*>();
     ASSERT_NE(button, nullptr);
     QTest::mouseClick(button, Qt::LeftButton);
     auto* viewer = canvas->findChild<QQuickWidget*>();
     ASSERT_NE(viewer, nullptr);
     ASSERT_NE(viewer->rootObject(), nullptr);
-    QTRY_VERIFY_WITH_TIMEOUT(viewer->rootObject()->property("loaded").toBool(), 10000);
+    ASSERT_TRUE(QTest::qWaitFor([viewer] {
+        return viewer->rootObject()->property("loaded").toBool();
+    }, 10000));
     canvas->undo_stack()->setClean();
     canvas->set_modified(false);
     QTest::mouseClick(button, Qt::LeftButton);
     EXPECT_FALSE(canvas->is_modified());
     QTest::mouseClick(button, Qt::LeftButton);
-    QTRY_VERIFY_WITH_TIMEOUT(viewer->rootObject()->property("loaded").toBool(), 10000);
+    ASSERT_TRUE(QTest::qWaitFor([viewer] {
+        return viewer->rootObject()->property("loaded").toBool();
+    }, 10000));
     const auto previous = model->yaw();
     viewer->rootObject()->setProperty("yaw", previous + 36);
     EXPECT_FALSE(window.close());
@@ -729,8 +743,9 @@ TEST(ModelCanvasTest, ModelImportAndUnlock)
         ASSERT_NE(progress, nullptr);
         EXPECT_TRUE(progress->isVisible());
     }
-    QTRY_COMPARE_WITH_TIMEOUT(canvas->scene()->items_by_type("model").size(),
-                              1, 60000);
+    ASSERT_TRUE(QTest::qWaitFor([canvas] {
+        return canvas->scene()->items_by_type("model").size() == 1;
+    }, 60000));
     EXPECT_LT(importHeartbeat.longest_gap(), 2000);
     const auto models = canvas->scene()->items_by_type("model");
     ASSERT_EQ(models.size(), 1);
@@ -783,8 +798,9 @@ TEST(ModelCanvasTest, ModelImportAndUnlock)
     EXPECT_FALSE(button->isChecked());
     QTest::mouseClick(button, Qt::LeftButton);
     EXPECT_TRUE(button->isChecked());
-    QTRY_VERIFY_WITH_TIMEOUT(editViewer->rootObject()->property("loaded").toBool(),
-                             60000);
+    ASSERT_TRUE(QTest::qWaitFor([editViewer] {
+        return editViewer->rootObject()->property("loaded").toBool();
+    }, 60000));
     QTest::qWait(100);
     EXPECT_LT(heartbeat.longest_gap(), 4500);
 
@@ -819,16 +835,250 @@ TEST(ModelCanvasTest, SavedBoardUnlocksModel)
     ASSERT_NE(toolbar, nullptr);
     auto* button = toolbar->findChild<QToolButton*>();
     ASSERT_NE(button, nullptr);
-    QTRY_VERIFY(toolbar->isVisible());
+    ASSERT_TRUE(QTest::qWaitFor([toolbar] { return toolbar->isVisible(); }));
     EventLoopHeartbeat heartbeat;
     QTest::mouseClick(button, Qt::LeftButton);
     auto* viewer = canvas->findChild<QQuickWidget*>();
     ASSERT_NE(viewer, nullptr);
     ASSERT_TRUE(viewer->isVisible());
-    QTRY_VERIFY_WITH_TIMEOUT(viewer->rootObject()->property("loaded").toBool(),
-                             60000);
+    ASSERT_TRUE(QTest::qWaitFor([viewer] {
+        return viewer->rootObject()->property("loaded").toBool();
+    }, 60000));
     QTest::qWait(100);
     EXPECT_LT(heartbeat.longest_gap(), 4500);
     QTest::mouseClick(button, Qt::LeftButton);
     EXPECT_TRUE(window.isVisible());
+}
+
+TEST(ModelCanvasTest, ObjOnlyDiscoversExactMaterialMapsInExpectedFolders)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QDir root(dir.path());
+    ASSERT_TRUE(root.mkpath("other-project"));
+    ASSERT_TRUE(root.mkpath("textures"));
+    QFile file(root.filePath("item.obj"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    ASSERT_GT(file.write("v 0 0 0\nv 1 0 0\nv 1 1 0\nusemtl wood\nf 1 2 3\n"), 0);
+    file.close();
+
+    QImage extra(5, 5, QImage::Format_RGB32);
+    extra.fill(Qt::red);
+    ASSERT_TRUE(extra.save(root.filePath("other-project/wood_basecolor.png")));
+    ASSERT_TRUE(extra.save(root.filePath("textures/plywood_basecolor.png")));
+    const auto plain = import_obj(file.fileName());
+    ASSERT_TRUE(plain.error.isEmpty()) << plain.error.toStdString();
+    EXPECT_FALSE(plain.glb.contains("baseColorTexture"));
+
+    ASSERT_TRUE(extra.save(root.filePath("textures/wood_basecolor.png")));
+    const auto textured = import_obj(file.fileName());
+    ASSERT_TRUE(textured.error.isEmpty()) << textured.error.toStdString();
+    EXPECT_TRUE(textured.glb.contains("baseColorTexture"));
+}
+
+TEST(ModelCanvasTest, ConcaveObjFaceKeepsItsNotchInBothWindingOrders)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    for (const auto& face : {"f 1 2 3 4 5 6 7 8\n", "f 8 7 6 5 4 3 2 1\n"}) {
+        QFile file(dir.filePath("u.obj"));
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        ASSERT_GT(file.write("v 0 0 0\nv 3 0 0\nv 3 3 0\nv 2 3 0\n"
+                             "v 2 1 0\nv 1 1 0\nv 1 3 0\nv 0 3 0\n"), 0);
+        ASSERT_GT(file.write(face), 0);
+        file.close();
+
+        const auto result = import_obj(file.fileName());
+        ASSERT_TRUE(result.error.isEmpty()) << result.error.toStdString();
+        const auto preview = render_model_preview(result.glb);
+        ASSERT_FALSE(preview.isNull());
+        const auto background = preview.pixel(0, 0);
+        EXPECT_EQ(preview.pixel(200, 150), background);
+        EXPECT_NE(preview.pixel(200, 300), background);
+        EXPECT_NE(preview.pixel(100, 150), background);
+        EXPECT_NE(preview.pixel(300, 150), background);
+    }
+}
+
+namespace {
+QByteArray simple_triangle()
+{
+    return triangle_glb(R"("scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}])");
+}
+} // namespace
+
+TEST(ModelCanvasTest, GlbImportChecksChunksAndGeometryBeforeRendering)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QFile file(dir.filePath("triangle.glb"));
+    const auto read = [&file](const QByteArray& data) {
+        EXPECT_TRUE(file.open(QIODevice::WriteOnly));
+        EXPECT_EQ(file.write(data), data.size());
+        file.close();
+        return import_glb(file.fileName());
+    };
+    const auto bytes = simple_triangle();
+    EXPECT_EQ(read(bytes).glb, bytes);
+    EXPECT_FALSE(read("glTF").error.isEmpty());
+    EXPECT_FALSE(read(bytes.chopped(1)).error.isEmpty());
+    auto broken = bytes;
+    broken[12] = 1; // Misaligned JSON chunk.
+    EXPECT_FALSE(read(broken).error.isEmpty());
+    broken = bytes;
+    broken.replace("BIN", "BAD");
+    EXPECT_FALSE(read(broken).error.isEmpty());
+    broken = bytes;
+    broken.replace("POSITION", "MISSING_");
+    EXPECT_FALSE(read(broken).error.isEmpty());
+    broken = bytes;
+    broken.replace("byteLength\":36", "byteLength\":99");
+    EXPECT_FALSE(read(broken).error.isEmpty());
+    broken = bytes;
+    broken.replace("count\":3", "count\":9");
+    EXPECT_FALSE(read(broken).error.isEmpty());
+}
+
+TEST(ModelCanvasTest, BadGlbIsReportedWithoutLosingValidBatchMembers)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QFile bad(dir.filePath("truncated.glb"));
+    ASSERT_TRUE(bad.open(QIODevice::WriteOnly));
+    ASSERT_EQ(bad.write("glTF"), 4);
+    bad.close();
+    QFile good(dir.filePath("triangle.glb"));
+    ASSERT_TRUE(good.open(QIODevice::WriteOnly));
+    ASSERT_GT(good.write(simple_triangle()), 0);
+    good.close();
+    MainWindow window;
+    window.show();
+    auto* canvas = window.tab_pane().current_widget();
+    bool warned = false;
+    QTimer dismiss;
+    QObject::connect(&dismiss, &QTimer::timeout, [&warned] {
+        auto* warning = qobject_cast<CustomMessageBox*>(QApplication::activeModalWidget());
+        if (warning) {
+            warned = true;
+            warning->accept();
+        }
+    });
+    dismiss.start(20);
+    canvas->do_insert_images({QUrl::fromLocalFile(bad.fileName()),
+                              QUrl::fromLocalFile(good.fileName())});
+    ASSERT_TRUE(QTest::qWaitFor([&warned] { return warned; }, 65000));
+    const auto items = canvas->scene()->items_by_type("model");
+    ASSERT_EQ(items.size(), 1);
+    const auto* model = dynamic_cast<ModelItem*>(items.first());
+    ASSERT_NE(model, nullptr);
+    EXPECT_EQ(model->model_bytes(), simple_triangle());
+}
+
+TEST(ModelCanvasTest, BatchImportUsesOneWorkerAndOneUndoStep)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QFile file(dir.filePath("triangle.glb"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    ASSERT_GT(file.write(simple_triangle()), 0);
+    file.close();
+    const auto url = QUrl::fromLocalFile(file.fileName());
+    MainWindow window;
+    window.show();
+    auto* canvas = window.tab_pane().current_widget();
+    canvas->do_insert_images({url, url}, QPoint(160, 160));
+    EXPECT_EQ(canvas->findChildren<ThreadedIO*>().size(), 1);
+    EXPECT_EQ(canvas->findChildren<ProgressDialog*>().size(), 1);
+    ASSERT_TRUE(QTest::qWaitFor([canvas] {
+        return canvas->scene()->items_by_type("model").size() == 2;
+    }, 120000));
+    EXPECT_TRUE(canvas->findChildren<QProcess*>().isEmpty());
+    canvas->undo_stack()->undo();
+    EXPECT_TRUE(canvas->scene()->items_by_type("model").isEmpty());
+    canvas->undo_stack()->redo();
+    EXPECT_EQ(canvas->scene()->items_by_type("model").size(), 2);
+}
+
+TEST(ModelCanvasTest, CancelBatchAfterFirstPreviewDiscardsAllModels)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QFile file(dir.filePath("triangle.glb"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    ASSERT_GT(file.write(simple_triangle()), 0);
+    file.close();
+    const auto url = QUrl::fromLocalFile(file.fileName());
+    MainWindow window;
+    window.show();
+    auto* canvas = window.tab_pane().current_widget();
+    canvas->do_insert_images({url, url, url}, QPoint(160, 160));
+    auto* worker = canvas->findChild<ThreadedIO*>();
+    ASSERT_NE(worker, nullptr);
+    QPointer<ProgressDialog> progress = canvas->findChild<ProgressDialog*>();
+    ASSERT_FALSE(progress.isNull());
+    QObject::connect(worker, &ThreadedIO::progress, progress, [progress](int count) {
+        if (count == 1) {
+            progress->reject();
+        }
+    });
+    ASSERT_TRUE(QTest::qWaitFor([&progress] { return progress.isNull(); }, 65000));
+    EXPECT_TRUE(canvas->scene()->items_by_type("model").isEmpty());
+    EXPECT_FALSE(canvas->undo_stack()->canUndo());
+}
+
+TEST(ModelCanvasTest, DoubleClickDrillsIntoLockedGroupBeforeEditing)
+{
+    MainWindow window;
+    window.show();
+    auto* canvas = window.tab_pane().current_widget();
+    const auto bytes = simple_triangle();
+    auto* model = new ModelItem(render_model_preview(bytes), bytes);
+    canvas->scene()->addItem(model);
+    auto* group = new GroupItem();
+    group->set_local_rect(QRectF(-10, -10, 420, 420));
+    canvas->scene()->addItem(group);
+    group->set_child_ids({model->uid()});
+    group->setZValue(-1);
+    group->set_locked(true);
+    group->setSelected(true);
+    canvas->centerOn(model);
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    const auto loc = canvas->mapFromScene(model->sceneBoundingRect().center());
+    ASSERT_EQ(canvas->itemAt(loc), model);
+    QTest::mouseDClick(canvas->viewport(), Qt::LeftButton, {}, loc);
+    EXPECT_TRUE(model->isSelected());
+    EXPECT_FALSE(group->isSelected());
+    auto* toolbar = canvas->findChild<ModelToolbar*>();
+    auto* viewer = canvas->findChild<QQuickWidget*>();
+    ASSERT_NE(toolbar, nullptr);
+    ASSERT_NE(viewer, nullptr);
+    EXPECT_EQ(toolbar->item(), model);
+    EXPECT_FALSE(viewer->isVisible());
+    QTest::mouseDClick(canvas->viewport(), Qt::LeftButton, {}, loc);
+    ASSERT_TRUE(viewer->isVisible());
+    auto* button = toolbar->findChild<QToolButton*>();
+    ASSERT_NE(button, nullptr);
+    QTest::mouseClick(button, Qt::LeftButton);
+    EXPECT_FALSE(viewer->isVisible());
+}
+
+TEST(ModelCanvasTest, ThumbnailSizeIsIndependentOfDisplayScale)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QFile file(dir.filePath("triangle.glb"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    ASSERT_GT(file.write(simple_triangle()), 0);
+    file.close();
+    const auto path = dir.filePath("preview.png");
+    QProcess renderer;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("QT_SCALE_FACTOR", "2");
+    renderer.setProcessEnvironment(env);
+    renderer.start(QCoreApplication::applicationFilePath(),
+                   {"--render-model-thumbnail", file.fileName(), path});
+    ASSERT_TRUE(renderer.waitForFinished(60000));
+    ASSERT_EQ(renderer.exitStatus(), QProcess::NormalExit);
+    ASSERT_EQ(renderer.exitCode(), 0) << renderer.readAllStandardError().toStdString();
+    EXPECT_EQ(QImage(path).size(), QSize(400, 400));
 }

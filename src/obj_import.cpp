@@ -13,14 +13,17 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QObject>
-#include <QSet>
+#include <QPointF>
 #include <QTextStream>
+#include <QVarLengthArray>
 #include <QVector2D>
 #include <QVector3D>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <numeric>
 
 namespace {
 constexpr qint64 kmaxGlbBytes = 128LL * 1024 * 1024;
@@ -148,22 +151,19 @@ void discover_textures(const QDir& modelDir, QVector<Material>& materials,
     if (parent.cdUp()) {
         folders.append(parent.filePath(QStringLiteral("textures")));
     }
-    QSet<QString> visited;
     for (const QString& folder : folders) {
-        if (!QFileInfo(folder).isDir()) {
+        const QFileInfo directory(folder);
+        if (!directory.isDir() || directory.isSymLink()) {
             continue;
         }
-        QDirIterator files(folder, QDir::Files, QDirIterator::Subdirectories);
+        // Only explicit MTL paths may descend into arbitrary subfolders.
+        QDirIterator files(folder, QDir::Files | QDir::NoSymLinks);
         int scanned = 0;
         while (files.hasNext() && scanned++ < 2000) {
             const QString path = model_asset_path(folder, files.next());
             if (path.isEmpty()) {
                 continue;
             }
-            if (visited.contains(path)) {
-                continue;
-            }
-            visited.insert(path);
             const QString extension = QFileInfo(path).suffix().toLower();
             if (extension != QLatin1String("png")
                 && extension != QLatin1String("jpg")
@@ -180,6 +180,9 @@ void discover_textures(const QDir& modelDir, QVector<Material>& materials,
                     continue;
                 }
                 const QString name = normalized_name(material.name);
+                if (name.isEmpty()) {
+                    continue;
+                }
                 const auto assign = [&](const QStringList& suffixes,
                                         QString& destination) {
                     if (!destination.isEmpty()) {
@@ -190,7 +193,7 @@ void discover_textures(const QDir& modelDir, QVector<Material>& materials,
                             continue;
                         }
                         const QString prefix = stem.left(stem.size() - suffix.size());
-                        if (prefix == name || prefix.endsWith(name)) {
+                        if (prefix == name) {
                             destination = path;
                             return;
                         }
@@ -299,6 +302,103 @@ bool parse_ref(const QString& text, int positions, int uvs, int normals,
         }
     }
     return true;
+}
+
+using Triangle = std::array<VertexRef, 3>;
+using Triangles = QVarLengthArray<Triangle, 2>;
+
+double turn(const QPointF& a, const QPointF& b, const QPointF& c)
+{
+    return (b.x() - a.x()) * (c.y() - a.y())
+           - (b.y() - a.y()) * (c.x() - a.x());
+}
+
+// Project onto the plane with the largest signed area, then clip ears in
+// the original winding order. Keep each corner's own UV and normal indices.
+Triangles triangulate(const QVector<VertexRef>& face,
+                      const QVector<QVector3D>& positions)
+{
+    const int count = static_cast<int>(face.size());
+    Triangles result;
+    if (count == 3) {
+        result.append(Triangle{face[0], face[1], face[2]});
+        return result;
+    }
+
+    const auto project = [](const QVector3D& point, int axis) {
+        return QPointF(static_cast<double>(point[(axis + 1) % 3]),
+                       static_cast<double>(point[(axis + 2) % 3]));
+    };
+    std::array<double, 3> area{};
+    const auto& origin = positions[face[0].position];
+    for (int i = 1; i + 1 < count; ++i) {
+        const auto& a = positions[face[i].position];
+        const auto& b = positions[face[i + 1].position];
+        for (int axis = 0; axis < 3; ++axis) {
+            area[static_cast<std::size_t>(axis)]
+                += turn(project(origin, axis), project(a, axis), project(b, axis));
+        }
+    }
+    const auto largest = std::max_element(area.begin(), area.end(),
+        [](double a, double b) { return std::abs(a) < std::abs(b); });
+    if (*largest == 0) {
+        return {};
+    }
+    const double winding = *largest > 0 ? 1.0 : -1.0;
+    const int axis = static_cast<int>(largest - area.begin());
+    QVarLengthArray<QPointF, 4> points;
+    for (const auto& corner : face) {
+        points.append(project(positions[corner.position], axis));
+    }
+
+    const auto oriented = [&](int a, int b, int c) {
+        return winding * turn(points[a], points[b], points[c]);
+    };
+    bool convex = true;
+    for (int i = 0; i < count; ++i) {
+        if (oriented(i, (i + 1) % count, (i + 2) % count) < 0) {
+            convex = false;
+            break;
+        }
+    }
+    result.reserve(count - 2);
+    if (convex) {
+        for (int i = 1; i + 1 < count; ++i) {
+            result.append(Triangle{face[0], face[i], face[i + 1]});
+        }
+        return result;
+    }
+
+    QVector<int> remaining(count);
+    std::iota(remaining.begin(), remaining.end(), 0);
+    while (remaining.size() > 3) {
+        const int size = static_cast<int>(remaining.size());
+        bool clipped = false;
+        for (int i = 0; i < size; ++i) {
+            const int a = remaining[(i + size - 1) % size];
+            const int b = remaining[i];
+            const int c = remaining[(i + 1) % size];
+            if (oriented(a, b, c) <= 0) {
+                continue;
+            }
+            const auto inside = [&](int p) {
+                return p != a && p != b && p != c && oriented(a, b, p) >= 0
+                       && oriented(b, c, p) >= 0 && oriented(c, a, p) >= 0;
+            };
+            if (std::any_of(remaining.cbegin(), remaining.cend(), inside)) {
+                continue;
+            }
+            result.append(Triangle{face[a], face[b], face[c]});
+            remaining.removeAt(i);
+            clipped = true;
+            break;
+        }
+        if (!clipped) {
+            return {};
+        }
+    }
+    result.append(Triangle{face[remaining[0]], face[remaining[1]], face[remaining[2]]});
+    return result;
 }
 
 QJsonArray vector_json(const QVector3D& point)
@@ -447,11 +547,7 @@ GltfImportResult import_obj(const QString& filename)
         return {{}, QObject::tr("Could not read .obj file (maximum 128 MB)")};
     }
     const QDir root(QFileInfo(filename).absolutePath());
-    QDir resourceRoot = root;
-    QDir parent = root;
-    if (parent.cdUp() && parent.exists(QStringLiteral("textures"))) {
-        resourceRoot = parent;
-    }
+    const QDir siblingTextures(root.filePath(QStringLiteral("../textures")));
     QTextStream input(&file);
     QVector<QVector3D> positions;
     QVector<QVector2D> uvs;
@@ -481,11 +577,11 @@ GltfImportResult import_obj(const QString& filename)
         const QString value = line.mid(space + 1).trimmed();
         if (command == QLatin1String("mtllib")) {
             QStringList libraries{value};
-            if (asset_path(resourceRoot, root, value).isEmpty()) {
+            if (asset_path(root, root, value).isEmpty()) {
                 libraries = value.simplified().split(QLatin1Char(' '));
             }
             for (const QString& library : libraries) {
-                const QString path = asset_path(resourceRoot, root, library);
+                const QString path = asset_path(root, root, library);
                 if (path.isEmpty()) {
                     return {{}, QObject::tr("OBJ material file is missing: %1")
                                     .arg(library)};
@@ -540,9 +636,16 @@ GltfImportResult import_obj(const QString& filename)
                 }
                 face.append(ref);
             }
+            if (face.size() > 3 && face.first() == face.last()) {
+                face.removeLast();
+            }
+            const auto triangles = triangulate(face, positions);
+            if (triangles.isEmpty()) {
+                return {{}, QObject::tr("Cannot triangulate OBJ face at line %1")
+                                .arg(lineNumber)};
+            }
             Primitive& primitive = primitives[current];
-            for (int i = 1; i + 1 < face.size(); ++i) {
-                const VertexRef refs[3] = {face[0], face[i], face[i + 1]};
+            for (const auto& refs : triangles) {
                 QVector3D normal = QVector3D::crossProduct(
                     positions[refs[1].position] - positions[refs[0].position],
                     positions[refs[2].position] - positions[refs[0].position]);
@@ -597,8 +700,12 @@ GltfImportResult import_obj(const QString& filename)
         if (primitives[i].indices.isEmpty() || material.texture.isEmpty()) {
             continue;
         }
-        material.basePath = asset_path(resourceRoot, material.textureDir,
-                                       material.texture);
+        material.basePath = asset_path(root, material.textureDir, material.texture);
+        if (material.basePath.isEmpty() && siblingTextures.exists()
+            && !QFileInfo(siblingTextures.absolutePath()).isSymLink()) {
+            material.basePath = asset_path(siblingTextures, material.textureDir,
+                                           material.texture);
+        }
         if (material.basePath.isEmpty()) {
             return {{}, QObject::tr("OBJ texture is missing: %1")
                             .arg(material.texture)};

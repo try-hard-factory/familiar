@@ -59,6 +59,7 @@
 #include <QStandardPaths>
 #include <QStringView>
 #include <QTextCursor>
+#include <QTextDocument>
 #include <QTemporaryFile>
 #include <QTemporaryDir>
 #include <QThread>
@@ -1012,7 +1013,14 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event)
 
 void CanvasView::mouseDoubleClickEvent(QMouseEvent* event)
 {
-    if (auto* model = dynamic_cast<ModelItem*>(itemAt(event->pos()))) {
+    // Let the scene drill into a locked group before entering 3D mode.
+    auto* model = dynamic_cast<ModelItem*>(itemAt(event->pos()));
+    if (model && event->button() == Qt::LeftButton
+        && model->flags().testFlag(QGraphicsItem::ItemIsSelectable)) {
+        if (modelToolbar_->item() != model) {
+            scene_->clearSelection();
+            model->setSelected(true);
+        }
         start_model_edit(model);
         event->accept();
         return;
@@ -1091,8 +1099,11 @@ void CanvasView::prepare_model(ModelItem* model)
         return;
     }
     const QString converter = QStandardPaths::findExecutable(QStringLiteral("balsam"));
+    if (converter.isEmpty()) {
+        return;
+    }
     const QUrl source = model->model_url();
-    if (converter.isEmpty() || source.isEmpty()) {
+    if (source.isEmpty()) {
         return;
     }
     auto directory = std::make_shared<QTemporaryDir>(
@@ -2081,126 +2092,167 @@ void CanvasView::on_action_insert_model()
     if (filename.isEmpty()) {
         return;
     }
-    insert_model_file(filename, mapToScene(viewport()->rect().center()));
+    insert_model_files({filename}, mapToScene(viewport()->rect().center()));
 }
 
-ModelItem* CanvasView::insert_model_file(const QString& filename,
-                                         const QPointF& scenePos)
+namespace {
+struct PreparedModel
+{
+    QString filename;
+    QByteArray bytes;
+    QImage preview;
+};
+
+struct ModelBatch
+{
+    QList<PreparedModel> models;
+    QStringList errors;
+};
+
+GltfImportResult read_model(const QString& filename)
+{
+    const QString suffix = QFileInfo(filename).suffix().toLower();
+    if (suffix == QLatin1String("obj")) {
+        return import_obj(filename);
+    }
+    if (suffix == QLatin1String("gltf")) {
+        return import_gltf(filename);
+    }
+    return import_glb(filename);
+}
+
+QImage render_in_subprocess(const QString& program, const QByteArray& bytes,
+                            const ThreadedIO& worker)
+{
+    QTemporaryDir directory;
+    if (!directory.isValid()) {
+        return {};
+    }
+    const QString glbPath = directory.filePath(QStringLiteral("model.glb"));
+    const QString imagePath = directory.filePath(QStringLiteral("preview.png"));
+    QFile file(glbPath);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()
+        || !file.flush()) {
+        return {};
+    }
+    file.close();
+    QProcess renderer;
+    renderer.setProcessChannelMode(QProcess::ForwardedChannels);
+    renderer.start(program, {QStringLiteral("--render-model-thumbnail"),
+                             glbPath, imagePath});
+    if (!renderer.waitForStarted(2000)) {
+        return {};
+    }
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (renderer.state() != QProcess::NotRunning) {
+        if (worker.is_canceled() || elapsed.elapsed() >= 60000) {
+            renderer.kill();
+            renderer.waitForFinished(1000);
+            return {};
+        }
+        renderer.waitForFinished(100);
+    }
+    if (renderer.exitStatus() != QProcess::NormalExit || renderer.exitCode() != 0) {
+        return {};
+    }
+    return QImage(imagePath);
+}
+} // namespace
+
+void CanvasView::insert_model_files(const QStringList& filenames,
+                                    const QPointF& scenePos)
 {
     cancel_active_modes();
-    const QString suffix = QFileInfo(filename).suffix();
-    struct PreparedModel
-    {
-        QByteArray bytes;
-        QImage preview;
-        QString error;
-    };
-    auto result = std::make_shared<PreparedModel>();
-    const QString thumbnailProgram = QCoreApplication::applicationFilePath();
+    const QString program = QCoreApplication::applicationFilePath();
+    auto batch = std::make_shared<ModelBatch>();
     auto* worker = new ThreadedIO(
-        [filename, suffix, result, thumbnailProgram](ThreadedIO* running) {
-            emit running->current_item_changed(QFileInfo(filename).fileName());
-            if (suffix.compare(QStringLiteral("obj"), Qt::CaseInsensitive) == 0) {
-                GltfImportResult imported = import_obj(filename);
-                result->bytes = std::move(imported.glb);
-                result->error = imported.error;
-            } else if (suffix.compare(QStringLiteral("gltf"),
-                                      Qt::CaseInsensitive) == 0) {
-                GltfImportResult imported = import_gltf(filename);
-                result->bytes = std::move(imported.glb);
-                result->error = imported.error;
-            } else {
-                QFile source(filename);
-                if (!source.open(QIODevice::ReadOnly) || source.size() <= 0
-                    || source.size() > 128LL * 1024 * 1024) {
-                    result->error = QObject::tr(
-                        "Could not read the model (maximum 128 MB).");
+        [filenames, program, batch](ThreadedIO* running) {
+            if (filenames.size() > 1) {
+                emit running->begin_processing(static_cast<int>(filenames.size()));
+            }
+            int completed = 0;
+            for (const QString& filename : filenames) {
+                if (running->is_canceled()) {
+                    break;
+                }
+                const QString name = QFileInfo(filename).fileName();
+                emit running->current_item_changed(name);
+                auto imported = read_model(filename);
+                if (running->is_canceled()) {
+                    break;
+                }
+                if (!imported.error.isEmpty()) {
+                    batch->errors.append(name + QStringLiteral(" — ") + imported.error);
                 } else {
-                    result->bytes = source.readAll();
-                    if (result->bytes.size() != source.size()
-                        || !result->bytes.startsWith("glTF")) {
-                        result->error = QObject::tr(
-                            "This is not a valid .glb file.");
+                    QImage preview = render_in_subprocess(program, imported.glb, *running);
+                    if (preview.isNull() && !running->is_canceled()) {
+                        preview = render_model_preview(imported.glb);
                     }
+                    batch->models.append({filename, std::move(imported.glb),
+                                          std::move(preview)});
                 }
+                emit running->progress(++completed);
             }
-            if (result->error.isEmpty() && !running->is_canceled()) {
-                QTemporaryDir thumbnailDir;
-                if (thumbnailDir.isValid()) {
-                    const QString glbPath = thumbnailDir.filePath(
-                        QStringLiteral("model.glb"));
-                    const QString imagePath = thumbnailDir.filePath(
-                        QStringLiteral("preview.png"));
-                    QFile glbFile(glbPath);
-                    if (glbFile.open(QIODevice::WriteOnly)
-                        && glbFile.write(result->bytes) == result->bytes.size()) {
-                        glbFile.close();
-                        QProcess renderer;
-                        renderer.setProcessChannelMode(QProcess::ForwardedChannels);
-                        renderer.start(thumbnailProgram,
-                                       {QStringLiteral("--render-model-thumbnail"),
-                                        glbPath, imagePath});
-                        if (renderer.waitForStarted(2000)) {
-                            QElapsedTimer elapsed;
-                            elapsed.start();
-                            while (renderer.state() != QProcess::NotRunning
-                                   && !running->is_canceled()
-                                   && elapsed.elapsed() < 60000) {
-                                renderer.waitForFinished(100);
-                            }
-                            if (renderer.state() != QProcess::NotRunning) {
-                                renderer.kill();
-                                renderer.waitForFinished(1000);
-                            } else if (renderer.exitCode() == 0) {
-                                result->preview = QImage(imagePath);
-                            }
-                        }
-                    }
-                }
-                if (result->preview.isNull() && !running->is_canceled()) {
-                    result->preview = render_model_preview(result->bytes);
-                }
-            }
-            emit running->work_finished(result->error, {});
+            emit running->work_finished({}, batch->errors);
         }, this);
-    modelImportWorkers_.insert(worker);
-    new ProgressDialog(tr("Preparing 3D model"), worker, 0, this);
-    connect(worker, &ThreadedIO::work_finished, this,
-            [this, worker, result, filename, scenePos](const QString&,
-                                                        const QStringList&) {
+
+    const qreal spacing = 24.0 / get_scale();
+    // Let work_finished close the progress dialog before showing any warnings.
+    connect(worker, &QThread::finished, this,
+            [this, worker, batch, scenePos, spacing] {
                 if (worker->is_canceled()) {
                     return;
                 }
-                if (!result->error.isEmpty()) {
-                    show_message_box(QMessageBox::Warning, this,
-                                     tr("3D model"), result->error);
-                    return;
+                if (!batch->models.isEmpty()) {
+                    const bool wasEmpty = scene_->items().isEmpty();
+                    QList<IBaseItem*> items;
+                    ModelItem* last = nullptr;
+                    qreal offset = 0;
+                    for (auto& model : batch->models) {
+                        last = new ModelItem(model.preview, std::move(model.bytes),
+                                             model.filename);
+                        last->setPos(offset, offset);
+                        items.append(last);
+                        offset += spacing;
+                    }
+                    undoStack_->push(new InsertItemsCommand(scene_, items, scenePos));
+                    on_scene_changed();
+                    if (wasEmpty) {
+                        on_action_fit_scene();
+                    }
+                    // Warm up only a single selection. Batch members are
+                    // converted on demand when the user unlocks them.
+                    if (items.size() == 1) {
+                        prepare_model(last);
+                    }
                 }
-                insert_prepared_model(filename, scenePos, result->bytes,
-                                      result->preview);
+                if (!batch->errors.isEmpty()) {
+                    show_message_box(QMessageBox::Warning, this, tr("3D model"),
+                                     Qt::convertFromPlainText(
+                                         batch->errors.join(QLatin1Char('\n')),
+                                         Qt::WhiteSpaceNormal));
+                }
             });
     connect(worker, &QThread::finished, this, [this, worker] {
-        modelImportWorkers_.remove(worker);
+        modelImportWorkers_.removeFirst();
         worker->deleteLater();
+        start_next_model_import();
     });
-    worker->start();
-    return nullptr;
+    modelImportWorkers_.append(worker);
+    if (modelImportWorkers_.size() == 1) {
+        start_next_model_import();
+    }
 }
 
-ModelItem* CanvasView::insert_prepared_model(const QString& filename,
-                                             const QPointF& scenePos,
-                                             QByteArray bytes,
-                                             const QImage& preview)
+void CanvasView::start_next_model_import()
 {
-    const bool wasEmpty = scene_->items().isEmpty();
-    auto* model = new ModelItem(preview, std::move(bytes), filename);
-    undoStack_->push(new InsertItemsCommand(scene_, {model}, scenePos));
-    on_scene_changed();
-    if (wasEmpty) {
-        on_action_fit_scene();
+    if (modelImportWorkers_.isEmpty()) {
+        return;
     }
-    prepare_model(model);
-    return model;
+    auto* worker = modelImportWorkers_.first();
+    new ProgressDialog(tr("Preparing 3D model"), worker, 0, this);
+    worker->start();
 }
 
 void CanvasView::on_action_insert_text()
@@ -2666,10 +2718,8 @@ void CanvasView::do_insert_images(const QList<QUrl>& urls,
             imageUrls.append(url);
         }
     }
-    for (int i = 0; i < modelFiles.size(); ++i) {
-        const QPointF offset(i * 24.0 / get_scale(),
-                             i * 24.0 / get_scale());
-        insert_model_file(modelFiles.at(i), scenePos + offset);
+    if (!modelFiles.isEmpty()) {
+        insert_model_files(modelFiles, scenePos);
     }
     if (imageUrls.isEmpty()) {
         return;

@@ -41,7 +41,8 @@ int render_model_thumbnail_file(const QString& glbPath,
 
     QQuickWidget thumbnail;
     thumbnail.setResizeMode(QQuickWidget::SizeRootObjectToView);
-    thumbnail.resize(400, 400);
+    constexpr QSize previewSize(400, 400);
+    thumbnail.resize(previewSize);
     // Qt Quick needs the widget shown to render. This flag lets it render
     // without creating an on-screen window or taking focus.
     thumbnail.setAttribute(Qt::WA_DontShowOnScreen);
@@ -80,10 +81,13 @@ int render_model_thumbnail_file(const QString& glbPath,
     if (!root->property("loaded").toBool()) {
         return 1;
     }
-    const QImage image = thumbnail.grabFramebuffer();
-    if (image.isNull() || image.size() != QSize(400, 400)) {
+    QImage image = thumbnail.grabFramebuffer();
+    if (image.isNull()) {
         return 1;
     }
+    // The widget is sized in logical pixels, the framebuffer in device pixels.
+    image = image.scaled(previewSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    image.setDevicePixelRatio(1);
     // The graphics backend can round the clear color during readback.
     const QColor background = image.pixelColor(0, 0);
     int modelPixels = 0;

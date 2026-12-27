@@ -12,6 +12,7 @@
 #include <QObject>
 #include <QUrl>
 #include <QVector>
+#include <QtEndian>
 
 namespace {
 constexpr qint64 kmaxGlbBytes = 128LL * 1024 * 1024;
@@ -98,7 +99,124 @@ bool append_aligned(QByteArray& target, const QByteArray& bytes)
     }
     return true;
 }
+
+bool valid_positions(const QJsonObject& accessor, const QJsonArray& views)
+{
+    const auto count = accessor.value("count").toInteger();
+    if (accessor.value("type").toString() != "VEC3" || count <= 0) {
+        return false;
+    }
+    // Sparse accessors and extension-provided geometry can omit the base view.
+    if (!accessor.contains("bufferView")) {
+        return true;
+    }
+    const int index = accessor.value("bufferView").toInt(-1);
+    if (index < 0 || index >= views.size()) {
+        return false;
+    }
+    const auto view = views.at(index).toObject();
+    const auto length = view.value("byteLength").toInteger();
+    const auto offset = accessor.value("byteOffset").toInteger();
+    const int type = accessor.value("componentType").toInt();
+    // Float positions or 8/16-bit KHR_mesh_quantization positions.
+    const int width = type == 5126 ? 12
+                      : type == 5122 || type == 5123 ? 6
+                      : type == 5120 || type == 5121 ? 3 : 0;
+    const auto stride = view.value("byteStride").toInteger(width);
+    return width > 0 && stride >= width && offset >= 0 && offset <= length
+           && length - offset >= width
+           && count - 1 <= (length - offset - width) / stride;
+}
+
+// Check the container independently of thumbnail rendering. A valid model
+// can still have no preview on a machine without a working graphics backend.
+bool valid_glb(const QByteArray& bytes)
+{
+    const auto word = [&bytes](qsizetype offset) {
+        return qFromLittleEndian<quint32>(bytes.constData() + offset);
+    };
+    if (bytes.size() < 28 || !bytes.startsWith("glTF") || word(4) != 2
+        || word(8) != static_cast<quint32>(bytes.size()) || word(16) != 0x4e4f534a) {
+        return false;
+    }
+    const qsizetype jsonSize = word(12);
+    if (jsonSize % 4 != 0 || jsonSize > bytes.size() - 28) {
+        return false;
+    }
+    const auto json = QJsonDocument::fromJson(bytes.mid(20, jsonSize)).object();
+    const auto buffers = json.value("buffers").toArray();
+    if (json.value("asset").toObject().value("version").toString() != "2.0"
+        || buffers.isEmpty() || buffers.first().toObject().contains("uri")) {
+        return false;
+    }
+
+    constexpr quint32 binChunk = 0x004e4942;
+    const qsizetype binOffset = 20 + jsonSize;
+    const qint64 declared = buffers.first().toObject().value("byteLength").toInteger();
+    const qsizetype binSize = word(binOffset);
+    if (word(binOffset + 4) != binChunk || declared <= 0
+        || declared > binSize || binSize - declared > 3) {
+        return false;
+    }
+    // Unknown extension chunks may follow BIN. Each must fit in the file.
+    for (qsizetype offset = binOffset; offset < bytes.size();) {
+        if (bytes.size() - offset < 8) {
+            return false;
+        }
+        const qsizetype length = word(offset);
+        const auto type = word(offset + 4);
+        if (length % 4 != 0 || length > bytes.size() - offset - 8
+            || type == 0x4e4f534a || (type == binChunk && offset != binOffset)) {
+            return false;
+        }
+        offset += 8 + length;
+    }
+    const auto views = json.value("bufferViews").toArray();
+    for (const auto& value : views) {
+        const auto view = value.toObject();
+        const int index = view.value("buffer").toInt(-1);
+        if (index < 0 || index >= buffers.size()) {
+            return false;
+        }
+        const auto size = buffers.at(index).toObject().value("byteLength").toInteger();
+        const auto offset = view.value("byteOffset").toInteger();
+        const auto length = view.value("byteLength").toInteger();
+        if (offset < 0 || offset > size || length <= 0 || length > size - offset) {
+            return false;
+        }
+    }
+    const auto accessors = json.value("accessors").toArray();
+    bool hasGeometry = false;
+    for (const auto& mesh : json.value("meshes").toArray()) {
+        for (const auto& primitive : mesh.toObject().value("primitives").toArray()) {
+            const int position = primitive.toObject().value("attributes").toObject()
+                                     .value("POSITION").toInt(-1);
+            if (position < 0 || position >= accessors.size()) {
+                return false;
+            }
+            if (!valid_positions(accessors.at(position).toObject(), views)) {
+                return false;
+            }
+            hasGeometry = true;
+        }
+    }
+    return hasGeometry;
+}
 } // namespace
+
+GltfImportResult import_glb(const QString& filename)
+{
+    QFile file(filename);
+    const qint64 size = file.open(QIODevice::ReadOnly) ? file.size() : 0;
+    if (size <= 0 || size > kmaxGlbBytes) {
+        return {{}, QObject::tr("Could not read the model (maximum 128 MB).")};
+    }
+    QByteArray bytes = file.read(size);
+    if (bytes.size() != size || !valid_glb(bytes)) {
+        return {{}, QObject::tr("This is not a valid .glb model.")};
+    }
+    return {std::move(bytes), {}};
+}
 
 GltfImportResult import_gltf(const QString& filename)
 {
