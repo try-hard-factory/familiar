@@ -178,6 +178,7 @@ jobs:
       - name: Artifact Upload
         uses: actions/upload-artifact@v7
         with:
+          retention-days: 7
           name: familiar-${{ needs.prep.outputs.full_version }}-windows
           path: |
             build/familiar-${{ needs.prep.outputs.full_version }}-win64.zip
@@ -246,6 +247,7 @@ jobs:
       - name: Artifact Upload
         uses: actions/upload-artifact@v7
         with:
+          retention-days: 7
           name: familiar-${{ needs.prep.outputs.full_version }}-macos
           path: |
             build/familiar-${{ needs.prep.outputs.full_version }}-osx-arm64.zip
@@ -352,6 +354,7 @@ jobs:
       - name: Artifact Upload
         uses: actions/upload-artifact@v7
         with:
+          retention-days: 7
           name: familiar-${{ needs.prep.outputs.full_version }}-linux
           path: |
             familiar-${{ needs.prep.outputs.full_version }}-linux.tar.gz
