@@ -13,6 +13,7 @@
 #include <QMouseEvent>
 #include <QObject>
 #include <QScrollBar>
+#include <QSet>
 #include <QTransform>
 #include <QUrl>
 #include <QUuid>
@@ -37,6 +38,10 @@ class TextEditToolbar;
 class GifPlaybackToolbar;
 class GroupItem;
 class GroupToolbar;
+class ModelToolbar;
+class ModelItem;
+class QQuickWidget;
+class QTemporaryFile;
 
 struct PreviousTransform
 {
@@ -109,6 +114,7 @@ public:
     void fit_rect(const QRectF& rect, QGraphicsItem* toggleItem = nullptr);
 
     void cancel_active_modes();
+    void end_model_edit();
     void cancel_sample_color_mode();
 
     void cleanup_workplace();
@@ -259,6 +265,7 @@ public:
     // Insert
     void on_action_insert_images();
     void on_action_import_pureref();
+    void on_action_insert_model();
     void on_action_insert_text();
 
     // Transform
@@ -348,6 +355,12 @@ private:
     // Same idea again, for the group toolbar -
     // shown/hidden from on_selection_changed() same as the GIF one.
     void update_group_toolbar_pos();
+    void update_model_toolbar_pos();
+    void start_model_edit(ModelItem* model);
+    void prepare_model(ModelItem* model);
+    void update_model_viewer_pos();
+    void insert_model_files(const QStringList& filenames, const QPointF& scenePos);
+    void start_next_model_import();
     // Shows RawImportDialog and applies the answer to imageImportSession_
     // (setQueueChoice()/setOneShotChoice(), plus persisting to
     // Items/raw_import_choice if "Remember choice" was checked) - shared
@@ -365,6 +378,14 @@ private:
     TextEditToolbar* textToolbar_ = nullptr;
     GifPlaybackToolbar* gifToolbar_ = nullptr;
     GroupToolbar* groupToolbar_ = nullptr;
+    ModelToolbar* modelToolbar_ = nullptr;
+    QQuickWidget* modelViewer_ = nullptr;
+    std::unique_ptr<QTemporaryFile> modelPreviewFile_;
+    QSet<QUuid> preparingModels_;
+    // One worker per batch. Only the first may be running, even if a
+    // canceled dialog is dismissed before its worker has stopped.
+    QList<ThreadedIO*> modelImportWorkers_;
+    ModelItem* activeModel_ = nullptr;
 
     MainWindow& mainwindow_;
     WelcomeOverlay* welcomeOverlay_;

@@ -53,8 +53,9 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
+          modules: 'qtshadertools qtquicktimeline qtquick3d'
           cache: 'true'
-          cache-key-prefix: install-qt-action-${{ env.QT_VERSION }}
+          cache-key-prefix: install-qt-action-quick3d-${{ env.QT_VERSION }}
           target: desktop
           dir: '${{ github.workspace }}/qt/'
 
@@ -100,8 +101,9 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
+          modules: 'qtshadertools qtquicktimeline qtquick3d'
           cache: 'true'
-          cache-key-prefix: install-qt-action-${{ env.QT_VERSION }}
+          cache-key-prefix: install-qt-action-quick3d-${{ env.QT_VERSION }}
           target: desktop
           dir: '${{ github.workspace }}/qt/'
 
@@ -409,8 +411,9 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
+          modules: 'qtshadertools qtquicktimeline qtquick3d'
           cache: 'true'
-          cache-key-prefix: install-qt-action-${{ env.QT_VERSION }}
+          cache-key-prefix: install-qt-action-quick3d-${{ env.QT_VERSION }}
           target: desktop
           dir: '${{ github.workspace }}/qt/'
 

@@ -32,8 +32,9 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: 6.10.3
+          modules: 'qtshadertools qtquicktimeline qtquick3d'
           cache: 'true'
-          cache-key-prefix: install-qt-action-6.10.3
+          cache-key-prefix: install-qt-action-quick3d-6.10.3
           target: desktop
           dir: '${{ github.workspace }}/build/'
 
@@ -122,12 +123,12 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ matrix.qt_ver }}
+          modules: 'qtshadertools qtquicktimeline qtquick3d qtimageformats'
           cache: 'true'
-          cache-key-prefix: install-qt-action-${{ matrix.qt_ver }}
+          cache-key-prefix: install-qt-action-quick3d-${{ matrix.qt_ver }}
           target:  ${{ matrix.qt_target }}
           arch: ${{ matrix.config.qt_arch }}
           dir: '${{ github.workspace }}/build/'
-          modules: 'qtimageformats'
 
       - name: Configure
         working-directory: build

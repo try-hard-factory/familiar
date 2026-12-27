@@ -66,12 +66,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/build/Qt
-          key: ${{ runner.os }}-QtCache-${{ env.QT_VERSION }}
+          key: ${{ runner.os }}-QtCache-quick3d-${{ env.QT_VERSION }}
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
+          modules: 'qtshadertools qtquicktimeline qtquick3d'
           host: 'linux'
           target: 'desktop'
           dir: '${{ github.workspace }}/build/'
@@ -145,14 +146,15 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/build/Qt
-          key: ${{ runner.os }}-QtCache-${{ env.QT_VERSION }}
+          key: ${{ runner.os }}-QtCache-quick3d-${{ env.QT_VERSION }}
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.WINDOWS_QT_VERSION }}
+          modules: 'qtshadertools qtquicktimeline qtquick3d'
           cache: 'true'
-          cache-key-prefix: install-qt-action-${{ env.WINDOWS_QT_VERSION }}
+          cache-key-prefix: install-qt-action-quick3d-${{ env.WINDOWS_QT_VERSION }}
           target:  desktop
           dir: '${{ github.workspace }}/build/'
 
